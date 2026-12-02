@@ -1,8 +1,8 @@
 import type { BrowserContext, BrowserContextOptions, CDPSession, Page } from 'playwright';
 import type { ResolvedFreeze } from './config/types.js';
-import { isBlocked } from './freeze-network.js';
+import { isBlocked, webSocketStreamGuard } from './freeze-network.js';
 
-export { freezeBrowser, isBlocked, withGuard } from './freeze-network.js';
+export { devToolsEndpoint, freePort, freezeNetwork, isBlocked, type NetworkFreeze } from './freeze-network.js';
 
 // What `freeze` does to a page. In url mode it goes on the browser context before the first page load, so nothing
 // needs a reload. In cdp mode the page is already running: the kit applies it to that page and reloads once.
@@ -14,6 +14,17 @@ type Scope = Pick<BrowserContext, 'route' | 'routeWebSocket' | 'addInitScript' |
 type Undo = () => Promise<void>;
 
 const BLOCKED_CLOSE = { code: 1008, reason: 'blocked by freeze.network' };
+
+/** A page's DevTools target id. */
+export async function targetIdOf(page: Page): Promise<string> {
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { targetInfo } = await session.send('Target.getTargetInfo');
+    return targetInfo.targetId;
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}
 
 /** The `host:port` of an http(s) URL, as a one-entry list, or nothing for any other URL. */
 export function hostOf(url: string): string[] {
@@ -74,8 +85,9 @@ async function dispose(handle: unknown): Promise<void> {
 }
 
 /**
- * Apply everything in `freeze` that is not tied to the language: network blocking, the clock and the random seed.
- * Returns an undo for cdp mode.
+ * Apply everything in `freeze` that is not tied to the language: the page's network blocking (routes for requests,
+ * `routeWebSocket` and a `WebSocketStream` guard for sockets), the clock and the random seed. Returns an undo for cdp
+ * mode. `freezeNetwork` holds the rest of the targets.
  */
 export async function freezeScope(scope: Scope, freeze: ResolvedFreeze, localHosts: string[]): Promise<Undo> {
   const handles: unknown[] = [];
@@ -84,6 +96,7 @@ export async function freezeScope(scope: Scope, freeze: ResolvedFreeze, localHos
     const blocked = (url: URL): boolean => isBlocked(url.href, network, localHosts);
     await scope.route(blocked, route => route.abort('blockedbyclient'));
     await scope.routeWebSocket(blocked, socket => socket.close(BLOCKED_CLOSE));
+    handles.push(await scope.addInitScript(webSocketStreamGuard(network, localHosts)));
   }
   if (freeze.time !== undefined) await scope.clock.setFixedTime(freeze.time);
   if (freeze.random !== undefined) handles.push(await scope.addInitScript(seedRandom, freeze.random));

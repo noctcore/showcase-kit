@@ -7,14 +7,18 @@ import { isImageConfig, isTtyConfig } from './config/resolve.js';
 import type { CdpTarget, ResolvedConfig, ResolvedWebConfig, ResolvedWebShot, UrlTarget } from './config/types.js';
 import { ShowcaseError } from './errors.js';
 import {
-  freezeBrowser,
+  devToolsEndpoint,
+  freePort,
   freezeContextOptions,
+  freezeNetwork,
   freezeEmulation,
   freezeScope,
   freezeStorage,
   hostOf,
+  type NetworkFreeze,
   needsReload,
   parkPointer,
+  targetIdOf,
   reloadForShot,
 } from './freeze.js';
 import { log } from './log.js';
@@ -135,13 +139,19 @@ async function captureUrl(
   shots: ResolvedWebShot[],
   langs: string[],
 ): Promise<CapturedFile[]> {
-  const browser: Browser = await launchBrowser(config);
+  const network = config.freeze?.network;
+  // `freeze.network` holds the browser's targets over a DevTools connection of the kit's own, on a loopback port.
+  const port = network === undefined ? undefined : await freePort();
+  const browser: Browser = await launchBrowser(config, port === undefined ? [] : [`--remote-debugging-port=${String(port)}`]);
   const files: CapturedFile[] = [];
   const failures: string[] = [];
-  const network = config.freeze?.network;
-  // Redirect hops and workers, which the context routes below do not see.
-  const undoNetwork = network === undefined ? undefined : await freezeBrowser(browser, network, hostOf(target.url));
+  let held: NetworkFreeze | undefined;
   try {
+    if (network !== undefined && port !== undefined) {
+      // Redirect hops, frames and workers, which the context routes below do not see.
+      const endpoint = await devToolsEndpoint(`http://127.0.0.1:${String(port)}`);
+      held = await freezeNetwork({ endpoint, network, localHosts: hostOf(target.url), everyPage: true });
+    }
     for (const lang of langs) {
       const context = await browser.newContext({
         viewport: config.viewport,
@@ -158,6 +168,8 @@ async function captureUrl(
           await freezeStorage(context, config.freeze, lang);
         }
         const page = await context.newPage();
+        // Before the first request, so the kit intercepts the page, its frames and workers from the start.
+        if (held) await held.hold(await targetIdOf(page));
         await page.goto(target.url, { waitUntil: 'load', timeout: config.timeouts.readyMs });
         await runSetup(config, page, context, lang);
         const session: Session = {
@@ -171,7 +183,7 @@ async function captureUrl(
       }
     }
   } finally {
-    await undoNetwork?.();
+    await held?.undo();
     await browser.close();
   }
   throwOnFailures(failures, files);
@@ -209,8 +221,12 @@ async function captureCdp(
     let undoNetwork = nothing;
     try {
       if (freeze?.network !== undefined) {
-        // The whole app while the kit is attached: redirect hops and workers pass no page route.
-        undoNetwork = await freezeBrowser(browser, freeze.network, hostOf(page.url()));
+        // The captured page and what it starts from now on: redirect hops, frames and workers pass no page route.
+        const { targetInfo } = await cdp.send('Target.getTargetInfo');
+        const endpoint = await devToolsEndpoint(target.cdpUrl ?? '');
+        const held = await freezeNetwork({ endpoint, network: freeze.network, localHosts: hostOf(page.url()), everyPage: false });
+        undoNetwork = () => held.undo();
+        await held.hold(targetInfo.targetId);
       }
       if (freeze) {
         // On the captured page only, not the app's other windows. The page is already running, so it reloads

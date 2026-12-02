@@ -31,8 +31,8 @@ vi.mock('../src/browser.js', async importOriginal => {
   const real = await importOriginal<typeof import('../src/browser.js')>();
   return {
     ...real,
-    launchBrowser: async (config: ResolvedConfig): Promise<Browser> => {
-      const browser = await real.launchBrowser(config);
+    launchBrowser: async (config: ResolvedConfig, extraArgs?: string[]): Promise<Browser> => {
+      const browser = await real.launchBrowser(config, extraArgs);
       const newContext = browser.newContext.bind(browser);
       browser.newContext = async (options?: BrowserContextOptions): Promise<BrowserContext> => {
         spy.options.push(options ?? {});
@@ -98,6 +98,7 @@ describe('freeze unset', () => {
     expect(spy.calls).toEqual([
       'context.route',
       'context.routeWebSocket',
+      'context.addInitScript',
       'context.clock.setFixedTime',
       'context.addInitScript',
       'page.reload',

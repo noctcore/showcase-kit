@@ -8,11 +8,15 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { capture } from '../src/capture.js';
 import type { ShowcaseConfig } from '../src/config/types.js';
-import { freezeContextOptions, isBlocked, needsReload, storageEntries, withGuard } from '../src/freeze.js';
+import { freezeContextOptions, isBlocked, needsReload, storageEntries } from '../src/freeze.js';
 import { FIXTURES, fixtureConfig, freePort, tempDir } from './helpers.js';
 
 /** A host name that is not loopback by name; the browser resolves it to the test server. */
 const EXTERNAL = 'cdn.freeze.test';
+
+function isExternal(host: string | undefined): boolean {
+  return host?.split(':')[0] === EXTERNAL;
+}
 
 describe('isBlocked', () => {
   const local = ['192.168.1.20:5173'];
@@ -99,20 +103,6 @@ describe('isBlocked', () => {
   });
 });
 
-describe('withGuard', () => {
-  it('puts the guard in front of a worker script', () => {
-    expect(withGuard('importScripts("a.js");', 'G()')).toBe('G();importScripts("a.js");');
-    expect(withGuard('import { x } from "./x.js";', 'G()')).toBe('G();import { x } from "./x.js";');
-  });
-
-  it('keeps a leading use strict first, after comments, so the script stays strict', () => {
-    expect(withGuard("'use strict';\nrun();", 'G()')).toBe("'use strict';G();\nrun();");
-    expect(withGuard('/*! license */\n// note\n"use strict"\nrun();', 'G()')).toBe('/*! license */\n// note\n"use strict";G();\nrun();');
-    // Only a directive counts: a string that merely starts with the words does not.
-    expect(withGuard("'use strict mode'; run();", 'G()')).toBe("G();'use strict mode'; run();");
-  });
-});
-
 describe('freeze helpers', () => {
   it('adds no context option when freeze is unset, so the context is created as before', () => {
     expect(freezeContextOptions(undefined)).toEqual({});
@@ -156,37 +146,82 @@ describe('freeze helpers', () => {
 // A 1x1 red PNG for the late image.
 const LATE_PNG = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#ff0000' } }).png().toBuffer();
 
-const SHARED_WORKER = `
+/** Shared by the workers: open a WebSocket and fetch a URL when asked, and answer what happened. */
+const PROBE = `
 const ext = new URL(location.href).searchParams.get('ext');
-onconnect = () => {
+const redirect = via => fetch('/redirect?ext=' + encodeURIComponent(ext) + '&via=' + via).catch(() => {});
+const probe = async ({ ws, url }) => {
+  const socket = ws === undefined ? undefined : await new Promise(resolve => {
+    setTimeout(() => resolve('timeout'), 3000);
+    try {
+      const opened = new WebSocket(ws);
+      opened.onopen = () => { resolve('open'); opened.close(); };
+      opened.onerror = () => resolve('error');
+    } catch (error) {
+      resolve('threw ' + error.name);
+    }
+  });
+  const fetched = url === undefined ? undefined : await fetch(url).then(response => 'status ' + response.status, () => 'failed');
+  return { socket, fetched };
+};
+const answer = async event => event.ports[0].postMessage(await probe(event.data));
+`;
+
+const DEDICATED_WORKER = `${PROBE}
+fetch(ext + '/direct-worker').catch(() => {});
+redirect('worker');
+new Worker('/nested.js?ext=' + encodeURIComponent(ext));
+onmessage = answer;
+`;
+
+const NESTED_WORKER = `${PROBE}
+fetch(ext + '/direct-nested').catch(() => {});
+redirect('nested');
+`;
+
+const SHARED_WORKER = `${PROBE}
+onconnect = event => {
   fetch(ext + '/direct-shared').catch(() => {});
-  fetch('/redirect?ext=' + encodeURIComponent(ext) + '&via=shared').catch(() => {});
-  try {
-    new WebSocket(ext.replace(/^http/, 'ws') + '/ws-shared').onerror = () => {};
-  } catch {
-    // Refused by freeze.network.
-  }
+  redirect('shared');
+  event.ports[0].onmessage = answer;
 };
 `;
 
-const DEDICATED_WORKER = `
-const ext = new URL(location.href).searchParams.get('ext');
-fetch(ext + '/direct-worker').catch(() => {});
-try {
-  new WebSocket(ext.replace(/^http/, 'ws') + '/ws-worker').onerror = () => {};
-} catch {
-  // Refused by freeze.network.
+/** A frame page that fetches the other host directly and through a redirect, and may start a worker. */
+function startedPage(tag: string, worker: boolean): string {
+  return `<!doctype html><title>${tag}</title><script>
+const ext = new URLSearchParams(location.search).get('ext');
+fetch(ext + '/direct-${tag}').catch(() => {});
+fetch('/redirect?ext=' + encodeURIComponent(ext) + '&via=${tag}').catch(() => {});
+${worker ? "new Worker('/frame-worker.js?ext=' + encodeURIComponent(ext));" : ''}
+</script>`;
 }
+
+const FRAME_WORKER = `${PROBE}
+fetch(ext + '/direct-frame-worker').catch(() => {});
+redirect('frame-worker');
 `;
 
-/** What the shared and the dedicated worker reach on the other host when nothing stops them. */
-const WORKER_PATHS = ['/direct-shared', '/redirected-shared', '/ws-shared', '/direct-worker', '/ws-worker'];
+const WORKERS: Record<string, string> = {
+  '/worker.js': DEDICATED_WORKER,
+  '/nested.js': NESTED_WORKER,
+  '/shared.js': SHARED_WORKER,
+  '/frame-worker.js': FRAME_WORKER,
+};
+
+const PAGES: Record<string, string> = { '/frame': startedPage('frame', true) };
+
+/** What the workers reach on the other host when nothing stops them. */
+const WORKER_PATHS = ['/direct-worker', '/redirected-worker', '/direct-nested', '/redirected-nested', '/direct-shared', '/redirected-shared'];
+
+/** What the cross-origin frame and its worker reach on the other host when nothing stops them. */
+const STARTED_PATHS = ['/direct-frame', '/redirected-frame', '/direct-frame-worker', '/redirected-frame-worker'];
 
 interface FreezeServer {
   url: string;
   /** The same server under a host name that is not loopback, for the page's `?ext=`. */
   ext: string;
-  /** Requests to the external paths since the last reset, by path. */
+  /** Requests to the other host since the last reset, by path (and the service worker script). */
   hits: Map<string, number>;
   close(): Promise<void>;
 }
@@ -211,17 +246,18 @@ async function serveFreezeFixture(): Promise<FreezeServer> {
       response.writeHead(302, { location: `${target.searchParams.get('ext') ?? ''}/redirected-${via}` }).end();
       return;
     }
-    if (pathname === '/worker.js') {
-      response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(DEDICATED_WORKER);
+    const started = PAGES[pathname];
+    if (started !== undefined) {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(started);
       return;
     }
-    if (pathname === '/shared.js') {
-      // Local, so not counted: on every connection it fetches the other host directly and through a redirect, and
-      // opens a WebSocket to it.
-      response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(SHARED_WORKER);
+    const worker = WORKERS[pathname];
+    if (worker !== undefined) {
+      response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(worker);
       return;
     }
-    count(pathname);
+    // Only the other host counts, and the service worker script, to see that it was never registered.
+    if (isExternal(request.headers.host) || pathname === '/sw.js') count(pathname);
     if (pathname === '/sw.js') {
       const script = "fetch(new URL(location.href).searchParams.get('ext') + '/sw-ping').catch(() => {});";
       response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(script);
@@ -229,12 +265,18 @@ async function serveFreezeFixture(): Promise<FreezeServer> {
       // Late on purpose: whether it lands before the shutter is up to timing.
       setTimeout(() => response.writeHead(200, { 'content-type': 'image/png' }).end(LATE_PNG), 150);
     } else {
-      response.writeHead(404).end();
+      // Readable from any origin, so a worker's cross-origin fetch to loopback can succeed.
+      response.writeHead(200, { 'access-control-allow-origin': '*', 'cache-control': 'no-store' }).end('ok');
     }
   });
   server.on('upgrade', (request, socket: Socket) => {
-    count(new URL(request.url ?? '/', 'http://127.0.0.1').pathname);
-    socket.destroy();
+    if (isExternal(request.headers.host)) count(new URL(request.url ?? '/', 'http://127.0.0.1').pathname);
+    // A real handshake, so a WebSocket that is let through opens.
+    const accept = createHash('sha1')
+      .update(`${String(request.headers['sec-websocket-key'])}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest('base64');
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    setTimeout(() => socket.destroy(), 500);
   });
   server.on('connection', socket => {
     sockets.add(socket);
@@ -286,6 +328,58 @@ async function pageText(page: Page): Promise<Record<string, string>> {
   );
 }
 
+interface ProbeRequest {
+  ws?: string;
+  url?: string;
+}
+
+interface ProbeResult {
+  socket?: string;
+  fetched?: string;
+}
+
+type WorkerKind = 'dedicated' | 'shared';
+
+/** Ask one of the page's workers to open a WebSocket and fetch a URL. */
+async function probe(page: Page, worker: WorkerKind, request: ProbeRequest): Promise<ProbeResult> {
+  return page.evaluate(
+    async ([name, asked]) =>
+      (window as unknown as { probe: Record<WorkerKind, (r: ProbeRequest) => Promise<ProbeResult>> }).probe[name](asked),
+    [worker, request] as const,
+  );
+}
+
+/** A fetch from the page itself. */
+async function pageFetch(page: Page, url: string): Promise<string> {
+  return page.evaluate(
+    async target =>
+      fetch(target).then(
+        response => `status ${String(response.status)}`,
+        () => 'failed',
+      ),
+    url,
+  );
+}
+
+/** freeze.network leaves the workers' local network alone: WebSockets to their own origin and loopback, loopback fetches. */
+async function expectLocalNetwork(page: Page, server: FreezeServer): Promise<void> {
+  const { port } = new URL(server.url);
+  for (const worker of ['dedicated', 'shared'] as const) {
+    expect(await probe(page, worker, { ws: `ws://127.0.0.1:${port}/ws-same`, url: `http://localhost:${port}/loopback` }), worker).toEqual({
+      socket: 'open',
+      fetched: 'status 200',
+    });
+    expect(await probe(page, worker, { ws: `ws://localhost:${port}/ws-loopback` }), worker).toEqual({ socket: 'open' });
+  }
+}
+
+/** Workers started under freeze.network cannot reach the other host. */
+async function expectWorkersBlocked(page: Page, server: FreezeServer): Promise<void> {
+  for (const worker of ['dedicated', 'shared'] as const) {
+    expect(await probe(page, worker, { url: `${server.ext}/probe-${worker}` }), worker).toEqual({ fetched: 'failed' });
+  }
+}
+
 describe('freeze, url mode', () => {
   let server: FreezeServer;
   beforeAll(async () => {
@@ -316,7 +410,7 @@ describe('freeze, url mode', () => {
     expect(server.hits.get('/font.woff2')).toBeGreaterThan(0);
     expect(server.hits.get('/redirected-fetch')).toBeGreaterThan(0);
     expect(server.hits.get('/redirected-image')).toBeGreaterThan(0);
-    for (const path of WORKER_PATHS) expect(server.hits.get(path), path).toBeGreaterThan(0);
+    for (const path of [...WORKER_PATHS, ...STARTED_PATHS, '/ws-stream']) expect(server.hits.get(path), path).toBeGreaterThan(0);
   });
 
   it('with freeze, two runs give identical PNGs and nothing reaches the other host', async () => {
@@ -351,6 +445,22 @@ describe('freeze, url mode', () => {
     expect(protos[0]).toBe('kept');
   });
 
+  it('with freeze, workers keep their local network and cannot reach the other host', async () => {
+    let checked = false;
+    await capture(
+      config({
+        freeze: { network: 'local-only' },
+        setup: async ({ page }) => {
+          await expectLocalNetwork(page, server);
+          await expectWorkersBlocked(page, server);
+          checked = true;
+        },
+      }),
+    );
+    expect(checked).toBe(true);
+    expect([...server.hits.keys()]).toEqual([]);
+  });
+
   it('parks the pointer and reloads before every shot when asked', async () => {
     const marks: unknown[] = [];
     const nav = async (page: Page): Promise<void> => {
@@ -380,6 +490,8 @@ describe('freeze, cdp mode', () => {
   let browser: Browser;
   let cdpUrl: string;
   let app: Page;
+  /** Another window of the app, open before the kit attaches, with its own shared worker. */
+  let other: Page;
   let pageUrl: string;
 
   beforeAll(async () => {
@@ -394,14 +506,41 @@ describe('freeze, cdp mode', () => {
     // Let the page's own first load finish reaching the other host before the test counts requests.
     await app.locator('#late[src]').waitFor({ state: 'attached' });
     await app.waitForFunction(() => (document.getElementById('late') as HTMLImageElement).complete);
+    other = await browser.newPage();
+    // Not on 127.0.0.1, so the kit's pageMatch picks `app`.
+    await other.goto(`${pageUrl.replace('127.0.0.1', 'localhost')}&win=other`);
+    await other.locator('#late[src]').waitFor({ state: 'attached' });
+    await other.waitForFunction(() => (document.getElementById('late') as HTMLImageElement).complete);
     await vi.waitFor(() => {
-      for (const path of WORKER_PATHS) expect(server.hits.get(path), path).toBeGreaterThan(0);
+      for (const path of WORKER_PATHS) expect(server.hits.get(path), path).toBeGreaterThan(1);
     });
   });
   afterAll(async () => {
     await browser.close();
     await server.close();
   });
+
+  /**
+   * After a capture the kit has let go of the app, with no reload: no session of its own on the shared workers, and
+   * nothing intercepts any more, so both windows, their workers and the shared workers' WebSockets reach the other host.
+   */
+  async function expectReleased(): Promise<void> {
+    const session = await browser.newBrowserCDPSession();
+    const { targetInfos } = await session.send('Target.getTargets');
+    await session.detach();
+    const shared = targetInfos.filter(info => info.type === 'shared_worker');
+    expect(shared.length).toBeGreaterThan(1);
+    for (const info of shared) expect(info.attached, info.url).toBe(false);
+    for (const page of [app, other]) {
+      expect(await pageFetch(page, `${server.ext}/after-page`)).toBe('status 200');
+      expect(await probe(page, 'dedicated', { url: `${server.ext}/after-dedicated` })).toEqual({ fetched: 'status 200' });
+      expect(await probe(page, 'shared', { ws: `${server.ext.replace(/^http/, 'ws')}/after-ws`, url: `${server.ext}/after-shared` })).toEqual({
+        socket: 'open',
+        fetched: 'status 200',
+      });
+    }
+    await expectLocalNetwork(app, server);
+  }
 
   it('freezes the running page after a reload, gives identical PNGs, and blocks the other host', async () => {
     const seen: Record<string, string>[] = [];
@@ -411,6 +550,8 @@ describe('freeze, cdp mode', () => {
       freeze: FROZEN,
       setup: async ({ page }) => {
         seen.push(await pageText(page));
+        await expectLocalNetwork(page, server);
+        await expectWorkersBlocked(page, server);
       },
     });
     server.hits.clear();
@@ -422,15 +563,18 @@ describe('freeze, cdp mode', () => {
     expect(server.hits.get('/ws')).toBeUndefined();
     expect(server.hits.get('/redirected-fetch')).toBeUndefined();
     expect(server.hits.get('/redirected-image')).toBeUndefined();
-    // The shared worker was already running when the kit attached; it is held to freeze.network all the same, and so
-    // is the dedicated worker the reloaded page starts.
+    // The reload starts the page's workers again, under freeze.network. (The service worker script is local; the kit
+    // does not turn service workers off in a running app.)
     for (const path of WORKER_PATHS) expect(server.hits.get(path), path).toBeUndefined();
+    expect([...server.hits.keys()].filter(path => path !== '/sw.js')).toEqual([]);
     expect(seen[0]).toMatchObject({
       now: 'now 2026-10-23T18:40:00.000Z',
       agent: 'agent FreezeTest/1.0 (Windows NT 10.0; Win64; x64)',
       stored: 'stored lang-en',
     });
     expect(seen[0]?.zone).toMatch(/^zone Asia\/Tokyo /);
+
+    await expectReleased();
 
     // Once the kit has disconnected, a reload of the app is back to its own clock, zone, agent and network.
     server.hits.clear();
@@ -442,13 +586,22 @@ describe('freeze, cdp mode', () => {
     await app.locator('#late[src]').waitFor({ state: 'attached' });
     await app.waitForFunction(() => (document.getElementById('late') as HTMLImageElement).complete);
     expect(server.hits.get('/late.png')).toBe(1);
-    // The kit left nothing behind in the app: its page and workers reach the other host again.
-    await app.evaluate(async ext => {
-      await fetch(`${ext}/after-capture`).catch(() => {});
-    }, server.ext);
-    expect(server.hits.get('/after-capture')).toBe(1);
+    // And the reloaded page's workers reach it too.
     await vi.waitFor(() => {
       for (const path of WORKER_PATHS) expect(server.hits.get(path), path).toBeGreaterThan(0);
     });
+  });
+
+  it('lets go of the app when setup throws', async () => {
+    const failing = fixtureConfig(tempDir(), {
+      target: { mode: 'cdp', cdpUrl, pageMatch: '127.0.0.1' },
+      shots: [{ id: 'page' }],
+      freeze: { network: 'local-only' },
+      setup: async () => {
+        throw new Error('setup failed on purpose');
+      },
+    });
+    await expect(capture(failing)).rejects.toThrow(/setup failed on purpose/);
+    await expectReleased();
   });
 });
