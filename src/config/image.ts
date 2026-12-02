@@ -41,6 +41,8 @@ export const IMAGE_TARGET_KEYS: Readonly<Record<string, string>> = Object.fromEn
 export const IMAGE_SHOT_KEYS: Readonly<Record<string, string>> = { src: 'only used in image mode' };
 
 const IMAGE_SHOT_ELSEWHERE: Readonly<Record<string, string>> = {
+  waitFor: `${NOT_IN_IMAGE_MODE} (the shot is the file at src)`,
+  delayMs: `${NOT_IN_IMAGE_MODE} (nothing is rendered)`,
   nav: `${NOT_IN_IMAGE_MODE} (the shot is the file at src)`,
   keys: 'only used in tty mode',
   restart: 'only used in tty mode',
@@ -80,10 +82,9 @@ export function resolveImageShots(issues: Issues, value: unknown, name: string):
   return resolveShotList(issues, value, {
     name,
     allowed: ['src'],
+    common: ['id', 'title', 'caption', 'alt'],
     elsewhere: IMAGE_SHOT_ELSEWHERE,
     extra: (entry, path) => {
-      if (entry.waitFor !== undefined) issues.add(`${path}.waitFor`, `${NOT_IN_IMAGE_MODE} (the shot is the file at src)`);
-      if (entry.delayMs !== undefined) issues.add(`${path}.delayMs`, `${NOT_IN_IMAGE_MODE} (nothing is rendered)`);
       const src = str(issues, `${path}.src`, entry.src, true);
       if (src !== '') {
         const problem = srcProblem(src);
