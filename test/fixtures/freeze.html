@@ -75,7 +75,13 @@
         }
         // WebSocketStream, which `routeWebSocket` does not see.
         if (window.WebSocketStream) {
-          new WebSocketStream(`${ext.replace(/^http/, 'ws')}/ws-stream`).opened.catch(() => {});
+          const wsExt = ext.replace(/^http/, 'ws');
+          new WebSocketStream(`${wsExt}/ws-stream`).opened.catch(() => {});
+          // The same constructor reached through its prototype, and from a fresh same-origin frame's realm.
+          new WebSocketStream.prototype.constructor(`${wsExt}/ws-stream-ctor`).opened.catch(() => {});
+          const realm = document.body.appendChild(document.createElement('iframe'));
+          realm.hidden = true;
+          new realm.contentWindow.WebSocketStream(`${wsExt}/ws-stream-frame`).opened.catch(() => {});
         }
         navigator.serviceWorker?.register(`/sw.js?ext=${encodeURIComponent(ext)}`).catch(() => {});
         setTimeout(() => {

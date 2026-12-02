@@ -218,6 +218,8 @@ const PAGES: Record<string, string> = { '/frame': startedPage('frame', true) };
 const WORKER_PATHS = ['/direct-worker', '/redirected-worker', '/direct-nested', '/redirected-nested', '/direct-shared', '/redirected-shared'];
 
 /** What the cross-origin frame and its worker reach on the other host when nothing stops them. */
+/** WebSocketStreams the page opens: directly, through `prototype.constructor` and from a fresh frame's realm. */
+const STREAM_PATHS = ['/ws-stream', '/ws-stream-ctor', '/ws-stream-frame'];
 const STARTED_PATHS = ['/direct-frame', '/redirected-frame', '/direct-frame-worker', '/redirected-frame-worker'];
 
 interface FreezeServer {
@@ -284,6 +286,8 @@ async function serveFreezeFixture(): Promise<FreezeServer> {
   server.on('connection', socket => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
+    // A browser closing mid-socket resets the connection; that is the end of the socket, not a test failure.
+    socket.on('error', () => socket.destroy());
   });
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
   const { port } = server.address() as AddressInfo;
@@ -413,7 +417,7 @@ describe('freeze, url mode', () => {
     expect(server.hits.get('/font.woff2')).toBeGreaterThan(0);
     expect(server.hits.get('/redirected-fetch')).toBeGreaterThan(0);
     expect(server.hits.get('/redirected-image')).toBeGreaterThan(0);
-    for (const path of [...WORKER_PATHS, ...STARTED_PATHS, '/ws-stream']) expect(server.hits.get(path), path).toBeGreaterThan(0);
+    for (const path of [...WORKER_PATHS, ...STARTED_PATHS, ...STREAM_PATHS]) expect(server.hits.get(path), path).toBeGreaterThan(0);
   });
 
   it('with freeze, two runs give identical PNGs and nothing reaches the other host', async () => {

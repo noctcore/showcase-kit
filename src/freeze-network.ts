@@ -310,7 +310,7 @@ function guardWebSocketStream(blocked: typeof isBlocked, allow: readonly string[
   const scope = globalThis as unknown as { WebSocketStream?: new (url: string, options?: unknown) => unknown };
   const original = scope.WebSocketStream;
   if (original === undefined) return;
-  scope.WebSocketStream = new Proxy(original, {
+  const guarded = new Proxy(original, {
     construct(target, args: unknown[], newTarget: unknown) {
       const href = new URL(String(args[0]), location.href).href;
       if (!blocked(href, allow, localHosts)) return Reflect.construct(target, args, newTarget as typeof target) as object;
@@ -327,6 +327,15 @@ function guardWebSocketStream(blocked: typeof isBlocked, allow: readonly string[
       return stream;
     },
   });
+  // `WebSocketStream.prototype.constructor` would still reach the unguarded constructor; point it at the guard, as
+  // non-enumerable as the original.
+  Object.defineProperty(original.prototype, 'constructor', {
+    value: guarded,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  scope.WebSocketStream = guarded;
 }
 
 /** The `WebSocketStream` guard as an init script for the page. */
