@@ -47,6 +47,10 @@
         } catch {
           // A blocked or refused socket is fine.
         }
+        // A local URL that redirects to the other host: the redirect hop must be blocked too.
+        const back = encodeURIComponent(ext);
+        fetch(`/redirect?ext=${back}&via=fetch`).catch(() => {});
+        new Image().src = `/redirect?ext=${back}&via=image`;
         navigator.serviceWorker?.register(`/sw.js?ext=${encodeURIComponent(ext)}`).catch(() => {});
         setTimeout(() => {
           document.getElementById('late').src = `${ext}/late.png`;

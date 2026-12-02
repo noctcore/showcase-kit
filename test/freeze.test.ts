@@ -30,13 +30,17 @@ describe('isBlocked', () => {
       'blob:http://localhost/1',
       'file:///C:/app/index.html',
       'app://bundle/index.html',
-      'not a url',
     ]) {
       expect(isBlocked(url, [], local), url).toBe(false);
     }
   });
 
-  it('blocks every other http(s) and ws(s) host, unless an allow prefix matches', () => {
+  it('fails closed: a URL that does not parse is blocked', () => {
+    expect(isBlocked('not a url', [], local)).toBe(true);
+    expect(isBlocked('http://[::1', ['http://[::1]'], local)).toBe(true);
+  });
+
+  it('blocks every other http(s) and ws(s) host, unless an allow entry matches', () => {
     for (const url of [
       'https://fonts.googleapis.com/css2?family=Inter',
       'http://192.168.1.20:5174/',
@@ -46,10 +50,37 @@ describe('isBlocked', () => {
     ]) {
       expect(isBlocked(url, [], local), url).toBe(true);
     }
-    const allow = ['https://fonts.gstatic.com/', 'wss://live.example.dev'];
+    const allow = ['https://fonts.gstatic.com/', 'wss://live.example.dev', 'https://cdn.example.com'];
     expect(isBlocked('https://fonts.gstatic.com/s/inter.woff2', allow, local)).toBe(false);
     expect(isBlocked('wss://live.example.dev/feed', allow, local)).toBe(false);
-    expect(isBlocked('https://fonts.gstatic.com.evil.dev/', allow, local)).toBe(true);
+    expect(isBlocked('https://cdn.example.com/a', allow, local)).toBe(false);
+    expect(isBlocked('https://cdn.example.com', allow, local)).toBe(false);
+  });
+
+  it('matches an allow entry by exact scheme, host and port, never by string prefix', () => {
+    const allow = ['https://cdn.example.com', 'wss://live.example.dev'];
+    for (const url of [
+      'https://cdn.example.com.evil.com/a',
+      'https://cdn.example.com@evil.com/a',
+      'https://cdn.example.com:x@evil.com/a',
+      'wss://live.example.dev.evil.io/',
+      'http://cdn.example.com/a',
+      'https://cdn.example.com:8443/a',
+      'https://user@cdn.example.com/a',
+      'ws://live.example.dev/',
+    ]) {
+      expect(isBlocked(url, allow, local), url).toBe(true);
+    }
+  });
+
+  it('matches an allow path on a / boundary', () => {
+    const allow = ['https://cdn.example.com/assets', 'https://fonts.gstatic.com/s/'];
+    expect(isBlocked('https://cdn.example.com/assets', allow, local)).toBe(false);
+    expect(isBlocked('https://cdn.example.com/assets/app.css', allow, local)).toBe(false);
+    expect(isBlocked('https://cdn.example.com/assets-evil/app.css', allow, local)).toBe(true);
+    expect(isBlocked('https://cdn.example.com/other', allow, local)).toBe(true);
+    expect(isBlocked('https://fonts.gstatic.com/s/inter.woff2', allow, local)).toBe(false);
+    expect(isBlocked('https://fonts.gstatic.com/sx', allow, local)).toBe(true);
   });
 });
 
@@ -59,11 +90,19 @@ describe('freeze helpers', () => {
   });
 
   it('fills {lang} in localStorage values and leaves other braces alone', () => {
-    expect(storageEntries({ lang: '{lang}', json: '{"a":"{lang}"}', raw: '{x}' }, 'pl')).toEqual({
-      lang: 'pl',
-      json: '{"a":"pl"}',
-      raw: '{x}',
-    });
+    expect(storageEntries({ lang: '{lang}', json: '{"a":"{lang}"}', raw: '{x}' }, 'pl')).toEqual([
+      ['lang', 'pl'],
+      ['json', '{"a":"pl"}'],
+      ['raw', '{x}'],
+    ]);
+  });
+
+  it('keeps a __proto__ key, which an object literal would drop', () => {
+    const entries = JSON.parse('{"__proto__":"kept","b":"{lang}"}') as Record<string, string>;
+    expect(storageEntries(entries, 'en')).toEqual([
+      ['__proto__', 'kept'],
+      ['b', 'en'],
+    ]);
   });
 
   it('reloads a cdp page for the first language only, unless storage changes per language', () => {
@@ -110,6 +149,13 @@ async function serveFreezeFixture(): Promise<FreezeServer> {
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(page);
       return;
     }
+    if (pathname === '/redirect') {
+      // Local, so not counted: it sends the browser on to the other host.
+      const target = new URL(request.url ?? '/', 'http://127.0.0.1');
+      const via = target.searchParams.get('via') ?? '';
+      response.writeHead(302, { location: `${target.searchParams.get('ext') ?? ''}/redirected-${via}` }).end();
+      return;
+    }
     count(pathname);
     if (pathname === '/sw.js') {
       const script = "fetch(new URL(location.href).searchParams.get('ext') + '/sw-ping').catch(() => {});";
@@ -149,7 +195,8 @@ const FROZEN = {
   timezone: 'Asia/Tokyo',
   network: 'local-only',
   userAgent: 'FreezeTest/1.0 (Windows NT 10.0; Win64; x64)',
-  localStorage: { 'fixture.lang': 'lang-{lang}' },
+  // A computed key, so it is an own property and not the object's prototype.
+  localStorage: { 'fixture.lang': 'lang-{lang}', ['__proto__']: 'kept' },
   random: 7,
 } as const;
 
@@ -202,15 +249,19 @@ describe('freeze, url mode', () => {
     expect(server.hits.get('/late.png')).toBeGreaterThan(0);
     expect(server.hits.get('/ws')).toBeGreaterThan(0);
     expect(server.hits.get('/font.woff2')).toBeGreaterThan(0);
+    expect(server.hits.get('/redirected-fetch')).toBeGreaterThan(0);
+    expect(server.hits.get('/redirected-image')).toBeGreaterThan(0);
   });
 
   it('with freeze, two runs give identical PNGs and nothing reaches the other host', async () => {
     const seen: Record<string, string>[] = [];
+    const protos: (string | null)[] = [];
     const frozen = config({
       freeze: FROZEN,
       langs: ['en', 'pl'],
       setup: async ({ page }) => {
         seen.push(await pageText(page));
+        protos.push(await page.evaluate(() => localStorage.getItem('__proto__')));
       },
     });
     const first = (await capture(frozen)).files.map(file => sha(file.path));
@@ -231,6 +282,7 @@ describe('freeze, url mode', () => {
       stored: 'stored lang-en',
     });
     expect(seen[1]).toMatchObject({ stored: 'stored lang-pl', id: seen[0]!.id });
+    expect(protos[0]).toBe('kept');
   });
 
   it('parks the pointer and reloads before every shot when asked', async () => {
@@ -299,6 +351,8 @@ describe('freeze, cdp mode', () => {
     expect(server.hits.get('/late.png')).toBeUndefined();
     expect(server.hits.get('/font.woff2')).toBeUndefined();
     expect(server.hits.get('/ws')).toBeUndefined();
+    expect(server.hits.get('/redirected-fetch')).toBeUndefined();
+    expect(server.hits.get('/redirected-image')).toBeUndefined();
     expect(seen[0]).toMatchObject({
       now: 'now 2026-10-23T18:40:00.000Z',
       agent: 'agent FreezeTest/1.0 (Windows NT 10.0; Win64; x64)',

@@ -7,6 +7,7 @@ import { isImageConfig, isTtyConfig } from './config/resolve.js';
 import type { CdpTarget, ResolvedConfig, ResolvedWebConfig, ResolvedWebShot, UrlTarget } from './config/types.js';
 import { ShowcaseError } from './errors.js';
 import {
+  blockRedirects,
   freezeContextOptions,
   freezeEmulation,
   freezeScope,
@@ -154,6 +155,10 @@ async function captureUrl(
           await freezeStorage(context, config.freeze, lang);
         }
         const page = await context.newPage();
+        if (config.freeze?.network !== undefined) {
+          // Before the first load: every page's own redirect hops, which the context's routes cannot see.
+          await blockRedirects(await context.newCDPSession(page), config.freeze.network, hostOf(target.url));
+        }
         await page.goto(target.url, { waitUntil: 'load', timeout: config.timeouts.readyMs });
         await runSetup(config, page, context, lang);
         const session: Session = {
@@ -207,6 +212,8 @@ async function captureCdp(
         // below for the clock, the seed, the storage and the WebSocket blocking to reach the app's first script.
         await freezeEmulation(cdp, freeze);
         undoScope = await freezeScope(page, freeze, hostOf(page.url()));
+        // Fetch interception on the kit's session ends when it detaches.
+        if (freeze.network !== undefined) await blockRedirects(cdp, freeze.network, hostOf(page.url()));
       }
       for (const [index, lang] of langs.entries()) {
         if (freeze) {
