@@ -110,9 +110,9 @@ too, with a few differences, because the page is already running when the kit co
   set, it reloads again for each further language, to write that language's values.
 - The time zone and user agent are set through the kit's DevTools session and end when it
   disconnects.
-- `network` blocks the page's own requests and WebSockets, but not requests made by a service worker
-  (the kit cannot turn service workers off in a running app) and not requests from Electron's main
-  process, which never pass through the page.
+- `network` blocks the page's own requests, including every hop of a redirect, and its WebSockets,
+  but not requests made by a service worker (the kit cannot turn service workers off in a running
+  app) and not requests from Electron's main process, which never pass through the page.
 - The `localStorage` entries stay in the app's storage after the capture, as anything `setup` writes
   does. The clock, the seed and the WebSocket blocking stay in the open page until it reloads:
   reload the window after a capture, as for animations above.

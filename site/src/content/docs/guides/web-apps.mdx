@@ -193,7 +193,7 @@ Every key is off unless you set it, and a config without `freeze` captures exact
 freeze: {
   time: '2026-10-23T18:40:00Z',       // Date.now() and new Date() return this, on every load
   timezone: 'Europe/Warsaw',          // what Intl and Date#toString() see
-  network: 'local-only',              // nothing leaves the machine
+  network: 'local-only',              // the page reaches no host but your own
   userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ...',
   localStorage: { 'app.language': '{lang}', 'onboarding-done': 'true' },
   pointer: 'parked',                  // the pointer rests in the bottom right corner before each shot
@@ -207,11 +207,20 @@ freeze: {
   the capture.
 - **`network: 'local-only'`** blocks every http(s) and ws(s) request to a host other than loopback
   (`localhost`, `127.x.x.x`, `[::1]`) and the target's own host. That covers fetches, images, fonts,
-  stylesheets, scripts and WebSockets, and service workers are blocked outright in url mode, because
-  their requests bypass the kit's routes. `{ allow: ['https://fonts.gstatic.com/'] }` lets URLs that
-  start with one of the prefixes through as well. `data:`, `blob:` and `file:` URLs never leave the
-  machine and are not touched. Not covered: WebRTC (STUN and TURN) and WebTransport, and DNS lookups
-  the browser makes on its own for `dns-prefetch` hints (they fetch no content).
+  stylesheets, scripts and WebSockets, and every hop of a redirect: a local URL that redirects to
+  another host is stopped before the request to that host is sent. Service workers are blocked
+  outright in url mode, because their requests bypass the kit's routes. A URL the kit cannot parse is
+  blocked. `data:`, `blob:` and `file:` URLs never leave the machine and are not touched.
+- **`{ allow: [...] }`** lets requests through that match one of its URLs as well:
+  `allow: ['https://fonts.gstatic.com', 'https://cdn.example.com/assets']`. A request matches when its
+  scheme, host and port are exactly the entry's and its path is the entry's path or continues it after
+  a `/` (`/assets` matches `/assets/app.css`, not `/assets-old/app.css`). Hosts are never matched by
+  their beginning, so `https://cdn.example.com` does not let `https://cdn.example.com.evil.dev`
+  through. Entries may not carry user info, a query or a fragment.
+- **What `network` does not cover:** WebRTC (STUN and TURN), WebTransport, and DNS lookups the browser
+  makes on its own for `dns-prefetch` hints (they fetch no content). Redirect hops are checked on the
+  captured page; a popup or another window the app opens is held to the first request of each chain
+  only.
 - **`userAgent`** sets both `navigator.userAgent` and the request header, for apps that pick a layout
   from it.
 - **`localStorage`** entries are written in the top frame before the app's own scripts run, on every
