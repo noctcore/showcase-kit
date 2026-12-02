@@ -87,13 +87,16 @@ describe('isBlocked', () => {
     expect(isBlocked('https://fonts.gstatic.com/sx', allow, local)).toBe(true);
   });
 
-  it('never matches a path-scoped entry with an encoded slash or backslash in the path', () => {
+  it('never matches a path-scoped entry across an encoded slash, backslash or percent sign, or a ;', () => {
     const allow = ['https://cdn.example.com/ok'];
     for (const url of [
       'https://cdn.example.com/ok/..%2fescaped',
       'https://cdn.example.com/ok/..%2Fescaped',
       'https://cdn.example.com/ok/..%5cescaped',
       'https://cdn.example.com/ok/..%5Cescaped',
+      'https://cdn.example.com/ok/..%252fescaped',
+      'https://cdn.example.com/ok/%25',
+      'https://cdn.example.com/ok/..;/escaped',
     ]) {
       expect(isBlocked(url, allow, local), url).toBe(true);
     }

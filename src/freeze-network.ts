@@ -25,7 +25,8 @@ import { ShowcaseError } from './errors.js';
  *
  * An allow entry matches when scheme, host and port are the same, neither side has user info, and the request path
  * equals the entry's path or continues it after a `/`. A path-scoped entry never matches a path with an encoded slash
- * or backslash (`%2f`, `%5c`), which a server may decode into a path outside the entry's.
+ * or backslash (`%2f`, `%5c`), an encoded percent sign (`%25`, which a second decoding turns into either), or a `;`
+ * (a path parameter some servers strip), since a server may read any of them as a path outside the entry's.
  *
  * Self-contained on purpose: the kit also runs its source in the page, to guard `WebSocketStream`, so it may not use
  * anything from outside its own body.
@@ -53,7 +54,7 @@ export function isBlocked(url: string, allow: readonly string[], localHosts: rea
     if (request.protocol !== scope.protocol || request.host !== scope.host) return false;
     const path = scope.pathname;
     if (path === '/') return true;
-    if (/%(2f|5c)/i.test(request.pathname)) return false;
+    if (/%(2f|5c|25)|;/i.test(request.pathname)) return false;
     return request.pathname === path || request.pathname.startsWith(path.endsWith('/') ? path : `${path}/`);
   });
 }
