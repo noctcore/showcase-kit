@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, findConfigFile, loadConfig, resolveConfig } from '../src/index.js';
+import type { ResolvedWebConfig } from '../src/config/types.js';
 
 const minimal = {
   name: 'Demo App',
@@ -292,5 +293,134 @@ export default { name: 'Typed', viewport, target: { mode: 'url', url: 'http://lo
   it('explains a missing config', async () => {
     const empty = mkdtempSync(join(tmpdir(), 'showcase-empty-'));
     await expect(loadConfig('nope.mjs', empty)).rejects.toThrow(/Config file not found/);
+  });
+});
+
+describe('freeze', () => {
+  const web = (input: unknown): ResolvedWebConfig => resolveConfig(input, '/') as ResolvedWebConfig;
+
+  it('stays undefined when the config does not set it', () => {
+    expect(web(minimal).freeze).toBeUndefined();
+  });
+
+  it('resolves every key, with reloadPerShot off by default', () => {
+    const config = web(
+      {
+        ...minimal,
+        viewport: { width: 800, height: 600 },
+        freeze: {
+          time: '2026-10-23T18:40:00Z',
+          timezone: 'Europe/Warsaw',
+          network: 'local-only',
+          userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+          localStorage: { 'app.lang': '{lang}', theme: '{"mode":"dark"}' },
+          pointer: 'parked',
+          random: 42,
+        },
+      },
+    );
+    expect(config.freeze).toEqual({
+      time: Date.UTC(2026, 9, 23, 18, 40),
+      timezone: 'Europe/Warsaw',
+      network: [],
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+      localStorage: { 'app.lang': '{lang}', theme: '{"mode":"dark"}' },
+      pointer: { x: 799, y: 599 },
+      random: 42,
+      reloadPerShot: false,
+    });
+    expect(web({ ...minimal, freeze: {} }).freeze).toEqual({
+      time: undefined,
+      timezone: undefined,
+      network: undefined,
+      userAgent: undefined,
+      localStorage: undefined,
+      pointer: undefined,
+      random: undefined,
+      reloadPerShot: false,
+    });
+  });
+
+  it('takes the time as a Date, an ISO string or epoch milliseconds', () => {
+    const time = (value: unknown) => web({ ...minimal, freeze: { time: value } }).freeze?.time;
+    const ms = Date.UTC(2026, 8, 27, 18);
+    expect(time(new Date(ms))).toBe(ms);
+    expect(time('2026-09-27T18:00:00.000Z')).toBe(ms);
+    expect(time(ms)).toBe(ms);
+  });
+
+  it('takes network allow prefixes, pointer coordinates and reloadPerShot', () => {
+    const config = web(
+      {
+        ...minimal,
+        freeze: {
+          network: { allow: ['https://fonts.gstatic.com/', 'wss://live.example.dev'] },
+          pointer: { x: 0, y: 450 },
+          reloadPerShot: true,
+        },
+      },
+    );
+    expect(config.freeze).toMatchObject({
+      network: ['https://fonts.gstatic.com/', 'wss://live.example.dev'],
+      pointer: { x: 0, y: 450 },
+      reloadPerShot: true,
+    });
+  });
+
+  it('works in cdp mode too', () => {
+    const cdp = { ...minimal, target: { mode: 'cdp' } };
+    expect(web({ ...cdp, freeze: { timezone: 'UTC' } }).freeze).toMatchObject({ timezone: 'UTC' });
+  });
+
+  it('rejects bad values with one message each', () => {
+    expect(
+      issuesOf({
+        ...minimal,
+        freeze: {
+          time: 'next friday',
+          timezone: 'Mars/Olympus',
+          network: { allow: ['fonts.gstatic.com', 7], block: [] },
+          userAgent: '',
+          localStorage: { lang: 1 },
+          pointer: { x: 1440, y: -1 },
+          random: 1.5,
+          reloadPerShot: 'yes',
+          locale: 'en-GB',
+        },
+      }),
+    ).toEqual([
+      'freeze.locale: unknown key (expected one of: time, timezone, network, userAgent, localStorage, pointer, random, reloadPerShot)',
+      'freeze.time: must be a Date, an ISO date string or epoch milliseconds, got "next friday"',
+      'freeze.timezone: is not an IANA time zone such as "UTC" or "Europe/Warsaw": "Mars/Olympus"',
+      'freeze.network.block: unknown key (expected one of: allow)',
+      'freeze.network.allow[0]: must be a URL prefix starting with http://, https://, ws:// or wss://, got "fonts.gstatic.com"',
+      'freeze.network.allow[1]: must be a URL prefix starting with http://, https://, ws:// or wss://, got number 7',
+      'freeze.userAgent: must be a non-empty string, got ""',
+      'freeze.localStorage: must be an object of string values',
+      'freeze.pointer.x: must be a number between 0 and 1439, got number 1440',
+      'freeze.pointer.y: must be a number between 0 and 899, got number -1',
+      'freeze.random: must be an integer between 0 and 4294967295, got number 1.5',
+      'freeze.reloadPerShot: must be true or false, got "yes"',
+    ]);
+    expect(issuesOf({ ...minimal, freeze: 'local-only' })).toEqual(['freeze: must be an object, got "local-only"']);
+    expect(issuesOf({ ...minimal, freeze: { network: 'offline' } })).toEqual([
+      'freeze.network: must be "local-only" or { allow: [...] }, got "offline"',
+    ]);
+    expect(issuesOf({ ...minimal, freeze: { network: { allow: 'https://x.dev' } } })).toEqual([
+      'freeze.network.allow: must be an array of URL prefixes, got "https://x.dev"',
+    ]);
+    expect(issuesOf({ ...minimal, freeze: { pointer: 'center' } })).toEqual([
+      'freeze.pointer: must be "parked" or { x, y }, got "center"',
+    ]);
+    expect(issuesOf({ ...minimal, freeze: { time: new Date('nope') } })).toEqual([
+      'freeze.time: must be a Date, an ISO date string or epoch milliseconds, got an object',
+    ]);
+  });
+
+  it('is rejected in tty mode, where the kit pins the environment itself', () => {
+    const tty = { name: 'Demo', target: { mode: 'tty', command: 'demo' }, shots: [{ id: 'home' }] };
+    expect(issuesOf({ ...tty, freeze: { timezone: 'UTC' } })).toEqual([
+      "config.freeze: not used in tty mode (the kit already pins the terminal app's environment, TZ=UTC among it)",
+    ]);
   });
 });

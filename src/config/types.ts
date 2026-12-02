@@ -658,6 +658,67 @@ export interface CommonConfig {
   timeouts?: Timeouts;
 }
 
+/** Which requests leave the machine: none but local ones, or local ones plus the URL prefixes in `allow`. */
+export type FreezeNetwork =
+  /** Block every http(s) and ws(s) request to a host other than loopback and the target's own origin. */
+  | 'local-only'
+  /** The same, but also let through URLs that start with one of these prefixes. */
+  | {
+      /** URL prefixes to let through, each starting with `http://`, `https://`, `ws://` or `wss://`. */
+      allow: string[];
+    };
+
+/**
+ * Settings that make url and cdp captures repeatable, applied before `setup` (which stays the escape hatch). Every
+ * key is off unless set, and an unset `freeze` changes nothing.
+ */
+export interface FreezeOptions {
+  /**
+   * The instant `Date.now()` and `new Date()` return, on every page load: a `Date`, an ISO date string or
+   * milliseconds since the epoch. Timers keep running; only the clock stands still.
+   */
+  time?: Date | string | number;
+  /** IANA time zone the page sees, such as `'UTC'` or `'Europe/Warsaw'`. */
+  timezone?: string;
+  /**
+   * `'local-only'` blocks every http(s) and ws(s) request to a host other than loopback (`localhost`, `127.x.x.x`,
+   * `[::1]`) and the target's own origin, including fonts, images, WebSockets and, in url mode, service workers.
+   * `{ allow }` also lets through URLs that start with one of its prefixes.
+   */
+  network?: FreezeNetwork;
+  /** The user agent the page sees, in `navigator.userAgent` and in request headers. */
+  userAgent?: string;
+  /**
+   * `localStorage` entries written in the top frame before the app's scripts run, on every page load. `{lang}` in a
+   * value becomes the language.
+   */
+  localStorage?: Record<string, string>;
+  /**
+   * Where the pointer rests before every shot, so nothing shows a hover state: `'parked'` is the bottom right corner
+   * of the viewport, or give CSS pixel coordinates.
+   */
+  pointer?:
+    /** The bottom right corner of the viewport. */
+    | 'parked'
+    /** A point in CSS pixels, inside the viewport. */
+    | {
+        /** CSS pixels from the left edge. */
+        x: number;
+        /** CSS pixels from the top edge. */
+        y: number;
+      };
+  /**
+   * Seed for `Math.random`, so it returns the same sequence on every page load. Opt in: an app that builds ids from
+   * `Math.random` can then repeat an id it already handed out. `crypto` is not touched.
+   */
+  random?: number;
+  /**
+   * Reload the page before every shot, so each starts from a fresh load instead of where the last one ended. Off
+   * unless `true`.
+   */
+  reloadPerShot?: boolean;
+}
+
 /** A web app captured in a browser page: `mode: 'url'` or `mode: 'cdp'`. */
 export interface WebConfig extends CommonConfig {
   /** How to reach the app: `mode: 'url'` or `mode: 'cdp'`. */
@@ -681,6 +742,8 @@ export interface WebConfig extends CommonConfig {
   colorScheme?: 'light' | 'dark' | 'no-preference';
   /** Extra CSS injected before each shot, for example to hide dev overlays. */
   css?: string;
+  /** Pin the clock, time zone, network, user agent, storage, pointer and randomness, before `setup` runs. */
+  freeze?: FreezeOptions;
   /** Runs once per language after the app is ready: seed fixtures, switch locale, dismiss dialogs. */
   setup?: (ctx: SetupContext) => Promise<void> | void;
   /** The views to capture, in order. */
@@ -860,8 +923,23 @@ export interface ResolvedWebConfig extends ResolvedCommon {
   viewport: { width: number; height: number };
   colorScheme: 'light' | 'dark' | 'no-preference';
   css: string | undefined;
+  /** `undefined` when the config does not set `freeze`. */
+  freeze: ResolvedFreeze | undefined;
   setup: WebConfig['setup'];
   shots: ResolvedWebShot[];
+}
+
+/** `freeze` checked: `time` in epoch milliseconds, `network` as allowed prefixes, `pointer` as coordinates. */
+export interface ResolvedFreeze {
+  time: number | undefined;
+  timezone: string | undefined;
+  /** `undefined`: no blocking. An array: block all but local requests and these prefixes (empty for local-only). */
+  network: string[] | undefined;
+  userAgent: string | undefined;
+  localStorage: Record<string, string> | undefined;
+  pointer: { x: number; y: number } | undefined;
+  random: number | undefined;
+  reloadPerShot: boolean;
 }
 
 /** A tty mode config with every default filled in. */
