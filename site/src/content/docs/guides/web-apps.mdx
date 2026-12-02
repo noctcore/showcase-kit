@@ -229,7 +229,8 @@ freeze: {
 In url mode all of it is set on the browser context before the first page load, so nothing needs a
 reload. `freeze` runs before `setup`, which stays the escape hatch for anything it does not cover.
 `freeze` is not accepted in tty mode, where the kit already pins the terminal's environment (see
-[Terminal determinism](/showcase-kit/guides/terminal-determinism/)). For what `freeze` can and cannot
+[Terminal determinism](/showcase-kit/guides/terminal-determinism/)), nor in image mode, where nothing is
+rendered: freeze the app inside `target.run` instead. For what `freeze` can and cannot
 do in an app you attach to, see [Electron](/showcase-kit/guides/electron/#freeze-in-cdp-mode).
 
 ## When a shot fails
