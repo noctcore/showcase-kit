@@ -122,9 +122,9 @@ describe('clips config', () => {
     expect(issuesOf({ ...minimal, clips: { id: 'x' } })).toEqual(['clips: must be an array, got an object']);
   });
 
-  it('refuses clips and outputs.clips in url and cdp mode: web clips come in v0.3', () => {
+  it('refuses clips and outputs.clips in url and cdp mode, with no version promise', () => {
     const web = { name: 'App', shots: [{ id: 'home' }], clips: [{ id: 'tour', steps: [{ sleep: 100 }] }] };
-    const message = 'web clips arrive in v0.3; clips only work with target.mode "tty" for now';
+    const message = 'clips are not supported in url and cdp mode; they only work with target.mode "tty"';
     expect(issuesOf({ ...web, target: { mode: 'url', url: 'http://localhost:3000' } })).toEqual([`config.clips: ${message}`]);
     expect(
       issuesOf({ ...web, target: { mode: 'cdp' }, outputs: { clips: 'x/{id}.{ext}' } }),

@@ -10,10 +10,10 @@ next to its still shots: a few keys pressed, a list scrolled, a command typed. `
 writes the clips as animated WebP and GIF (MP4 on request), framed like the README images, and
 `showcase all` records them too once a config has `clips`.
 
-<Aside type="note" title="Terminal apps only, for now">
+<Aside type="note" title="Terminal apps only">
   Clips work with `target.mode: 'tty'`. In url and cdp mode, `clips` and `outputs.clips` are config
-  errors (`web clips arrive in v0.3; clips only work with target.mode "tty" for now`), and
-  `showcase record` refuses to run.
+  errors (`clips are not supported in url and cdp mode; they only work with target.mode "tty"`), and
+  `showcase record` refuses to run. Image mode refuses them too.
 </Aside>
 
 ## A first clip

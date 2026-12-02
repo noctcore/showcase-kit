@@ -113,6 +113,6 @@ describe('record, real terminal', () => {
     const config = fixtureTty(tempDir());
     await expect(record(config, { only: ['nope'] })).rejects.toThrow('Unknown clip id(s): nope. Known: tour');
     const web = resolveConfig({ name: 'Web', target: { mode: 'url', url: 'http://localhost:1' }, shots: [{ id: 'a' }] }, tempDir());
-    await expect(record(web)).rejects.toThrow('Nothing to record: web clips arrive in v0.3');
+    await expect(record(web)).rejects.toThrow('Nothing to record: clips are not supported in url and cdp mode');
   });
 });

@@ -14,7 +14,7 @@ export const DEFAULT_CLIP_DURATION_MS = 60_000;
 export const DEFAULT_MAX_FRAMES = 300;
 
 /** Why `clips` and `outputs.clips` are refused in url and cdp mode. */
-export const WEB_CLIPS_MESSAGE = 'web clips arrive in v0.3; clips only work with target.mode "tty" for now';
+export const WEB_CLIPS_MESSAGE = 'clips are not supported in url and cdp mode; they only work with target.mode "tty"';
 
 const STEP_SHAPES = '{ keys }, { type, delayMs? }, { waitFor } or { sleep }';
 
