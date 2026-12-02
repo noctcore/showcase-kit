@@ -319,12 +319,19 @@ export async function devToolsEndpoint(url: string): Promise<string> {
 }
 
 /**
- * url mode: refuse when `[::1]:<port>` also answers `/json/version`. Chromium binds its DevTools port on `[::1]` only
- * when `127.0.0.1` was taken, so an answer there means `127.0.0.1` is not the launched browser.
+ * How long `refuseLoopbackFallback` waits for `[::1]`. A Chromium DevTools server answers `/json/version` in
+ * milliseconds and a closed port refuses at once, so only a listener that accepts and never answers waits this long.
  */
-async function refuseLoopbackFallback(port: number): Promise<void> {
+export const LOOPBACK_PROBE_MS = 2_000;
+
+/**
+ * url mode: refuse when `[::1]:<port>` also answers `/json/version`. Chromium binds its DevTools port on `[::1]` only
+ * when `127.0.0.1` was taken, so an answer there means `127.0.0.1` is not the launched browser. A listener that stalls
+ * past `LOOPBACK_PROBE_MS` passes: it is not a Chromium DevTools server, so the launched browser is not on `[::1]`.
+ */
+export async function refuseLoopbackFallback(port: number): Promise<void> {
   const url = `http://[::1]:${String(port)}/json/version`;
-  const answered = await fetch(url, { signal: AbortSignal.timeout(COMMAND_MS) }).then(
+  const answered = await fetch(url, { signal: AbortSignal.timeout(LOOPBACK_PROBE_MS) }).then(
     async response => {
       await response.body?.cancel();
       return true;
