@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { capture } from '../src/capture.js';
+import { isInside, readSource } from '../src/capture-image.js';
 import { resolveConfig } from '../src/config/resolve.js';
 import type { ResolvedConfig } from '../src/config/types.js';
 import { frame } from '../src/frame/index.js';
@@ -178,7 +179,51 @@ describe('image mode capture', () => {
   it('refuses to overwrite its own source when raw points into target.dir', async () => {
     const { root } = await project();
     const same = config(root, { outputs: { raw: 'shots/{id}.png' }, shots: [{ id: 'menu', src: 'menu.png' }] });
-    await expect(capture(same)).rejects.toThrow(/is also the raw output path/);
+    await expect(capture(same)).rejects.toThrow(/is also a shot's source/);
+  });
+
+  it('refuses an output that lands on another shot\'s source, before any copy happens', async () => {
+    const { root, dir } = await project();
+    const before = readFileSync(join(dir, 'level.png'));
+    const swapped = config(root, {
+      outputs: { raw: 'shots/{id}.png' },
+      shots: [
+        { id: 'menu', src: 'level.png' },
+        { id: 'level', src: 'menu.png' },
+      ],
+    });
+    const error = await capture(swapped).then(
+      () => undefined,
+      (caught: Error) => caught,
+    );
+    expect(error?.message).toContain('2 shot(s) failed (0 captured)');
+    expect(readFileSync(join(dir, 'level.png')).equals(before)).toBe(true);
+  });
+
+  it('accepts a file whose name starts with two dots', async () => {
+    const { root, dir } = await project();
+    await writePng(join(dir, '..menu.png'));
+    const result = await capture(config(root, { shots: [{ id: 'dots', src: '..menu.png' }] }));
+    expect(result.files).toHaveLength(1);
+  });
+
+  it('isInside tells ..name from a parent', () => {
+    const base = resolve('/work/shots');
+    expect(isInside(base, join(base, '..menu.png'))).toBe(true);
+    expect(isInside(base, join(base, 'a', '..b'))).toBe(true);
+    expect(isInside(base, resolve(base, '..', 'x.png'))).toBe(false);
+    expect(isInside(base, resolve(base, '..'))).toBe(false);
+    expect(isInside(base, base)).toBe(true);
+  });
+
+  it.runIf(process.platform !== 'win32')('reads through one handle: a link in the last component is not followed', async () => {
+    const { root, dir } = await project();
+    const outside = join(root, 'secret.png');
+    await writePng(outside);
+    symlinkSync(outside, join(dir, 'swapped.png'));
+    await expect(readSource(join(dir, 'swapped.png'))).rejects.toThrow(/cannot be opened/);
+    await expect(readSource(join(dir, 'menu.png'))).resolves.toBeInstanceOf(Buffer);
+    await expect(readSource(dir)).rejects.toThrow(/is not a file/);
   });
 });
 

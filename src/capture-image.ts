@@ -1,5 +1,6 @@
-import { copyFile, mkdir, realpath, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { constants } from 'node:fs';
+import { mkdir, open, realpath, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import sharp, { type Metadata } from 'sharp';
 import type { CapturedFile } from './capture.js';
 import type { ResolvedImageConfig, ResolvedImageShot } from './config/types.js';
@@ -14,11 +15,13 @@ const READABLE = new Set(['png', 'jpeg', 'webp', 'gif', 'avif', 'tiff', 'heif'])
 /** A side shorter than this is a stray pixel, not a screenshot; longer than this is not one either. */
 const MIN_SIDE = 16;
 const MAX_SIDE = 16_384;
+/** Larger files are not screenshots, and are read whole. */
+const MAX_BYTES = 256 * 1024 * 1024;
 
 /** True when `path` is `dir` or inside it. Both must already be absolute and, for symlinks, resolved. */
-function isInside(dir: string, path: string): boolean {
+export function isInside(dir: string, path: string): boolean {
   const rel = relative(dir, path);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 /** Run `target.run` to completion in its own process tree. A non-zero exit or a timeout fails the capture. */
@@ -67,15 +70,33 @@ async function sourceFile(config: ResolvedImageConfig, realDir: string, shot: Re
   if (!isInside(realDir, real)) {
     throw new ShowcaseError(`src "${src}" resolves to ${real}, outside target.dir (a symlink points out of it)`);
   }
-  if (!(await stat(real)).isFile()) throw new ShowcaseError(`${path} is not a file`);
   return real;
 }
 
-/** Check one image and put a PNG of it at `out`: a PNG is copied as it is, any other format is converted. */
+/**
+ * Read a source through one open handle: what is checked (a regular file, a sane size) is what is read, so a link
+ * swapped in after `sourceFile` cannot redirect the copy. O_NOFOLLOW refuses a link in the last path component.
+ */
+export async function readSource(source: string): Promise<Buffer> {
+  const handle = await open(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => {
+    throw new ShowcaseError(`${source} cannot be opened (missing, or swapped for a link)`);
+  });
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new ShowcaseError(`${source} is not a file`);
+    if (info.size > MAX_BYTES) throw new ShowcaseError(`${source} is larger than ${String(MAX_BYTES)} bytes`);
+    return await handle.readFile();
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Check one image and put a PNG of it at `out`: a PNG is written as it is, any other format is converted. */
 async function copyImage(source: string, out: string): Promise<{ width: number; height: number }> {
+  const data = await readSource(source);
   let meta: Metadata;
   try {
-    meta = await sharp(source).metadata();
+    meta = await sharp(data).metadata();
   } catch {
     throw new ShowcaseError(`${source} is not an image sharp can read`);
   }
@@ -88,12 +109,9 @@ async function copyImage(source: string, out: string): Promise<{ width: number; 
       `${source} is ${String(width)}x${String(height)}: each side must be between ${String(MIN_SIDE)} and ${String(MAX_SIDE)} pixels`,
     );
   }
-  if ((await realpath(out).catch(() => undefined)) === source) {
-    throw new ShowcaseError(`${source} is also the raw output path (outputs.raw); point target.dir somewhere else`);
-  }
   await mkdir(dirname(out), { recursive: true });
-  if (format === 'png') await copyFile(source, out);
-  else await sharp(source).png().toFile(out);
+  if (format === 'png') await writeFile(out, data);
+  else await sharp(data).png().toFile(out);
   return { width, height };
 }
 
@@ -115,19 +133,32 @@ export async function captureImage(
   }
   const files: CapturedFile[] = [];
   const failures: string[] = [];
+  // Resolve every source first: an output may not land on any shot's source, or an earlier copy would destroy a
+  // later shot's input.
+  const jobs: { lang: string; shot: ResolvedImageShot; out: string; source: string | Error }[] = [];
+  const sources = new Set<string>();
   for (const lang of langs) {
     for (const shot of shots) {
       const out = outputPath(config, config.outputs.raw, lang, shot.id);
-      try {
-        const source = await sourceFile(config, realDir, shot, lang);
-        const { width, height } = await copyImage(source, out);
-        files.push({ lang, id: shot.id, path: out, width, height });
-        log.info(`  ok    ${lang}/${shot.id}  ${String(width)}x${String(height)}  ${relative(process.cwd(), out)}`);
-      } catch (error) {
-        const message = (error as Error).message.split('\n')[0] ?? String(error);
-        failures.push(`${lang}/${shot.id}: ${message}`);
-        log.error(`  FAIL  ${lang}/${shot.id}: ${message}`);
+      const source = await sourceFile(config, realDir, shot, lang).catch((error: Error) => error);
+      if (typeof source === 'string') sources.add(source);
+      jobs.push({ lang, shot, out, source });
+    }
+  }
+  for (const { lang, shot, out, source } of jobs) {
+    try {
+      if (source instanceof Error) throw source;
+      const existing = await realpath(out).catch(() => undefined);
+      if (existing !== undefined && sources.has(existing)) {
+        throw new ShowcaseError(`${out} is also a shot's source (outputs.raw); point target.dir somewhere else`);
       }
+      const { width, height } = await copyImage(source, out);
+      files.push({ lang, id: shot.id, path: out, width, height });
+      log.info(`  ok    ${lang}/${shot.id}  ${String(width)}x${String(height)}  ${relative(process.cwd(), out)}`);
+    } catch (error) {
+      const message = (error as Error).message.split('\n')[0] ?? String(error);
+      failures.push(`${lang}/${shot.id}: ${message}`);
+      log.error(`  FAIL  ${lang}/${shot.id}: ${message}`);
     }
   }
   return { files, failures };
