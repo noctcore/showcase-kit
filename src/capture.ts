@@ -198,14 +198,15 @@ async function captureCdp(
     });
     await page.emulateMedia({ colorScheme: config.colorScheme, reducedMotion: 'reduce' });
     const { freeze } = config;
-    const undo: (() => Promise<void>)[] = [];
-    let undoStorage = async (): Promise<void> => {};
+    const nothing = async (): Promise<void> => {};
+    let undoScope = nothing;
+    let undoStorage = nothing;
     try {
       if (freeze) {
         // On the captured page only, not the app's other windows. The page is already running, so it reloads
         // below for the clock, the seed, the storage and the WebSocket blocking to reach the app's first script.
-        undo.push(await freezeEmulation(cdp, freeze));
-        undo.push(await freezeScope(page, freeze, hostOf(page.url())));
+        await freezeEmulation(cdp, freeze);
+        undoScope = await freezeScope(page, freeze, hostOf(page.url()));
       }
       for (const [index, lang] of langs.entries()) {
         if (freeze) {
@@ -232,7 +233,7 @@ async function captureCdp(
       }
     } finally {
       await undoStorage();
-      for (const step of undo) await step();
+      await undoScope();
       // Undo what can be undone in someone's running window: the size override and emulated media here,
       // the injected styles after each shot. Animations finished or cancelled for the shutter stay that
       // way until the app reloads (documented in the README).

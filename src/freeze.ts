@@ -118,14 +118,13 @@ export async function freezeStorage(scope: Scope, freeze: ResolvedFreeze, lang: 
   return () => dispose(handle);
 }
 
-/** cdp mode: the time zone and user agent, through the kit's DevTools session on the page. */
-export async function freezeEmulation(cdp: CDPSession, freeze: ResolvedFreeze): Promise<Undo> {
+/**
+ * cdp mode: the time zone and user agent, through the kit's DevTools session on the page. Both overrides belong to that
+ * session and end when the kit detaches it after the capture.
+ */
+export async function freezeEmulation(cdp: CDPSession, freeze: ResolvedFreeze): Promise<void> {
   if (freeze.timezone !== undefined) await cdp.send('Emulation.setTimezoneOverride', { timezoneId: freeze.timezone });
   if (freeze.userAgent !== undefined) await cdp.send('Emulation.setUserAgentOverride', { userAgent: freeze.userAgent });
-  return async () => {
-    // An empty id clears the override. The user agent override ends when the kit detaches its session.
-    if (freeze.timezone !== undefined) await cdp.send('Emulation.setTimezoneOverride', { timezoneId: '' }).catch(() => {});
-  };
 }
 
 /** cdp mode only: whether the running page needs a reload for `freeze` to reach the app's first script. */
