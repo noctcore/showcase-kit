@@ -29,6 +29,7 @@ export const PAGE_ROUTES: readonly string[] = [
   'guides/terminal-apps/',
   'guides/terminal-determinism/',
   'guides/clips/',
+  'guides/native-apps/',
   'guides/frames/',
   'guides/readme-table/',
   'guides/portfolio/',
