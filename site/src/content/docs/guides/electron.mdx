@@ -104,15 +104,25 @@ dismissed dialog. Restore it yourself afterwards if that matters.
 [`freeze`](/showcase-kit/guides/web-apps/#make-captures-repeatable-freeze) works on an attached app
 too, with a few differences, because the page is already running when the kit connects:
 
-- It applies to the captured page only, not to the app's other windows.
+- It applies to the captured page only, not to the app's other windows, except for `network`: while
+  the kit is attached, it holds the whole app to `network`, every window, frame and worker, and lets go
+  when it disconnects.
 - After applying it, the kit reloads the page once, so the clock, the random seed, the stored
   entries and the WebSocket blocking are in place before the app's first script. With `localStorage`
   set, it reloads again for each further language, to write that language's values.
 - The time zone and user agent are set through the kit's DevTools session and end when it
   disconnects.
-- `network` blocks the page's own requests, including every hop of a redirect, and its WebSockets,
-  but not requests made by a service worker (the kit cannot turn service workers off in a running
-  app) and not requests from Electron's main process, which never pass through the page.
+- `network` blocks the requests of every window, frame and worker, including every hop of a
+  redirect, and the WebSockets of the captured page and of workers. A shared worker that was already
+  running when the kit attached gets the WebSocket guard then; one the reload starts gets it before
+  its first line. Not covered: WebSockets opened by the app's other windows, a WebSocket constructor
+  that running code saved before the kit attached, service workers (the kit cannot turn them off in a
+  running app, so their requests are not guaranteed to be blocked), and requests from Electron's main
+  process, which never pass through the browser.
+- When the capture ends the kit stops intercepting, puts each shared worker's `WebSocket` back and
+  detaches every DevTools session it opened, so the app's requests go through again at once. A
+  dedicated worker keeps the guard until it ends, as the page keeps its WebSocket blocking until it
+  reloads.
 - The `localStorage` entries stay in the app's storage after the capture, as anything `setup` writes
   does. The clock, the seed and the WebSocket blocking stay in the open page until it reloads:
   reload the window after a capture, as for animations above.
