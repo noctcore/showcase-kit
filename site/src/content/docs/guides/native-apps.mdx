@@ -1,0 +1,72 @@
+---
+title: Native apps and existing images
+description: Frame screenshots of a game, a mobile emulator or a design export that the kit cannot drive, with target.mode image.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Some apps cannot be captured by the kit: a native game, a mobile emulator, a desktop app that is not
+Chromium based, a design export. You still want the window frame, the hero banner, the portfolio export and
+the README table. Image mode takes the PNGs you already have and runs every later step on them. It
+replaces the dummy `url` target such a project used to carry.
+
+<Aside type="caution" title="Playwright is still needed after capture">
+  Image mode opens no browser to capture, so `showcase capture` runs without Playwright. But `frame`,
+  `hero` and `portfolio` render their window chrome in Chromium, so `showcase all` still needs Playwright
+  and its Chromium installed (`npx playwright install chromium`).
+</Aside>
+
+## The config
+
+```js title="showcase.config.mjs"
+import { defineConfig } from '@noctcore/showcase-kit';
+
+export default defineConfig({
+  name: 'Night Maze',
+  deviceScaleFactor: 1,
+  target: { mode: 'image', dir: 'docs/shots', run: 'python tools/shots.py' },
+  shots: [
+    { id: 'menu', title: 'Main menu', src: 'menu.png' },
+    { id: 'level', title: 'First level', src: 'level-01.png' },
+  ],
+});
+```
+
+- **`target.dir`** is the folder the images are in. A relative path resolves against the config root, like
+  the other paths.
+- **`shots[].src`** is a path inside `dir`. `{lang}`, `{id}` and `{slug}` are filled in, so a game that
+  writes one folder per language can use `{lang}/menu.png`.
+- **`target.run`** is optional: a command that makes the images, run in the shell before every capture
+  (`target.cwd` and `target.env` shape it). It must exit by itself. A non-zero exit, or one that takes longer than
+  `target.runTimeoutMs` (two minutes by default), fails the capture before anything is copied.
+
+## What capture does
+
+`showcase capture` checks each image and copies it into the raw folder (`showcase-out/raw/{lang}/{id}.png`
+by default), where `frame`, `hero`, `portfolio` and `readme` read it as they read any capture:
+
+- A PNG is copied byte for byte. JPEG, WebP, GIF, AVIF, TIFF and HEIF are converted to PNG (an animated
+  image gives its first frame). SVG and PDF are refused.
+- Each side must be 16 to 16384 pixels.
+- A shot that fails (missing, unreadable, too small) is reported with the others, so one run lists them all.
+
+`deviceScaleFactor` says how many image pixels make one CSS pixel in the frame, and defaults to 2. A
+1280 pixel wide screenshot of a game at its native resolution wants `deviceScaleFactor: 1`; a 2x retina
+export of a 640 point wide screen keeps the default.
+
+## Paths stay inside `dir`
+
+A `src` may not be absolute and may not contain a `..` segment, and the config is refused at load. After
+that, capture resolves symlinks and refuses any file that ends up outside `target.dir`, so a link in the
+folder cannot pull in a file from somewhere else.
+
+## Keys that do not apply
+
+There is no page and no app session, so the keys that need one are refused with a message, as in
+terminal mode: `viewport`, `colorScheme`, `css`, `ready`, `setup` and `timeouts`, and on a shot `nav`,
+`waitFor` and `delayMs`. Clips are recordings of a terminal app, so `clips` and `showcase record` are
+refused too. The `frame`, `hero`, `outputs`, `browser` and `langs` keys work as they do everywhere. The
+`browser` frame style needs an `address` you write yourself, since there is no URL.
+
+See [Keys in the wrong mode](/showcase-kit/reference/config/#keys-in-the-wrong-mode) for the exact
+messages and the [config reference](/showcase-kit/reference/config/#target-in-image-mode) for every key.

@@ -125,6 +125,7 @@ export default defineConfig({
 | [Terminal apps](https://noctcore.github.io/showcase-kit/guides/terminal-apps/) | tty mode: TUIs and CLIs in a pseudo terminal |
 | [Terminal determinism](https://noctcore.github.io/showcase-kit/guides/terminal-determinism/) | What the kit pins down, and what a TUI should offer |
 | [Clips](https://noctcore.github.io/showcase-kit/guides/clips/) | Animated recordings of a terminal app |
+| [Native apps](https://noctcore.github.io/showcase-kit/guides/native-apps/) | image mode: frame screenshots of a game, an emulator or a design export |
 | [Frames](https://noctcore.github.io/showcase-kit/guides/frames/) | Window styles, backgrounds, formats and sizes |
 | [README table](https://noctcore.github.io/showcase-kit/guides/readme-table/) | `showcase readme`, its options and its five layouts |
 | [Portfolio](https://noctcore.github.io/showcase-kit/guides/portfolio/) | Exact-size images, the thumbnail and the gallery JSON |
