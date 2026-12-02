@@ -1,0 +1,320 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo, Socket } from 'node:net';
+import { join } from 'node:path';
+import { chromium, type Browser, type Page } from 'playwright';
+import sharp from 'sharp';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { capture } from '../src/capture.js';
+import type { ShowcaseConfig } from '../src/config/types.js';
+import { freezeContextOptions, isBlocked, needsReload, storageEntries } from '../src/freeze.js';
+import { FIXTURES, fixtureConfig, freePort, tempDir } from './helpers.js';
+
+/** A host name that is not loopback by name; the browser resolves it to the test server. */
+const EXTERNAL = 'cdn.freeze.test';
+
+describe('isBlocked', () => {
+  const local = ['192.168.1.20:5173'];
+  it('lets loopback, the target host and non-network schemes through', () => {
+    for (const url of [
+      'http://localhost:5173/app.js',
+      'http://app.localhost/x',
+      'http://127.0.0.1:3000/',
+      'http://127.4.5.6/',
+      'http://[::1]:8080/',
+      'ws://localhost:5173/hmr',
+      'http://192.168.1.20:5173/api',
+      'ws://192.168.1.20:5173/socket',
+      'data:image/png;base64,AAAA',
+      'blob:http://localhost/1',
+      'file:///C:/app/index.html',
+      'app://bundle/index.html',
+      'not a url',
+    ]) {
+      expect(isBlocked(url, [], local), url).toBe(false);
+    }
+  });
+
+  it('blocks every other http(s) and ws(s) host, unless an allow prefix matches', () => {
+    for (const url of [
+      'https://fonts.googleapis.com/css2?family=Inter',
+      'http://192.168.1.20:5174/',
+      'wss://live.example.dev/feed',
+      'https://localhost.example.dev/',
+      'http://127.0.0.1.example.dev/',
+    ]) {
+      expect(isBlocked(url, [], local), url).toBe(true);
+    }
+    const allow = ['https://fonts.gstatic.com/', 'wss://live.example.dev'];
+    expect(isBlocked('https://fonts.gstatic.com/s/inter.woff2', allow, local)).toBe(false);
+    expect(isBlocked('wss://live.example.dev/feed', allow, local)).toBe(false);
+    expect(isBlocked('https://fonts.gstatic.com.evil.dev/', allow, local)).toBe(true);
+  });
+});
+
+describe('freeze helpers', () => {
+  it('adds no context option when freeze is unset, so the context is created as before', () => {
+    expect(freezeContextOptions(undefined)).toEqual({});
+  });
+
+  it('fills {lang} in localStorage values and leaves other braces alone', () => {
+    expect(storageEntries({ lang: '{lang}', json: '{"a":"{lang}"}', raw: '{x}' }, 'pl')).toEqual({
+      lang: 'pl',
+      json: '{"a":"pl"}',
+      raw: '{x}',
+    });
+  });
+
+  it('reloads a cdp page for the first language only, unless storage changes per language', () => {
+    const base = {
+      time: undefined,
+      timezone: undefined,
+      network: undefined,
+      userAgent: undefined,
+      localStorage: undefined,
+      pointer: undefined,
+      random: undefined,
+      reloadPerShot: false,
+    };
+    expect(needsReload(base, true)).toBe(false);
+    expect(needsReload({ ...base, timezone: 'UTC', userAgent: 'x' }, true)).toBe(false);
+    expect(needsReload({ ...base, time: 0 }, true)).toBe(true);
+    expect(needsReload({ ...base, time: 0 }, false)).toBe(false);
+    expect(needsReload({ ...base, localStorage: {} }, false)).toBe(true);
+  });
+});
+
+// A 1x1 red PNG for the late image.
+const LATE_PNG = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#ff0000' } }).png().toBuffer();
+
+interface FreezeServer {
+  url: string;
+  /** The same server under a host name that is not loopback, for the page's `?ext=`. */
+  ext: string;
+  /** Requests to the external paths since the last reset, by path. */
+  hits: Map<string, number>;
+  close(): Promise<void>;
+}
+
+async function serveFreezeFixture(): Promise<FreezeServer> {
+  const hits = new Map<string, number>();
+  const count = (path: string): void => {
+    hits.set(path, (hits.get(path) ?? 0) + 1);
+  };
+  const page = readFileSync(join(FIXTURES, 'freeze.html'));
+  const sockets = new Set<Socket>();
+  const server: Server = createServer((request, response) => {
+    const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1');
+    if (pathname === '/') {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(page);
+      return;
+    }
+    count(pathname);
+    if (pathname === '/sw.js') {
+      const script = "fetch(new URL(location.href).searchParams.get('ext') + '/sw-ping').catch(() => {});";
+      response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(script);
+    } else if (pathname === '/late.png') {
+      // Late on purpose: whether it lands before the shutter is up to timing.
+      setTimeout(() => response.writeHead(200, { 'content-type': 'image/png' }).end(LATE_PNG), 150);
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  server.on('upgrade', (request, socket: Socket) => {
+    count('/ws');
+    socket.destroy();
+  });
+  server.on('connection', socket => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${String(port)}/`,
+    ext: `http://${EXTERNAL}:${String(port)}`,
+    hits,
+    close: () =>
+      new Promise<void>(done => {
+        for (const socket of sockets) socket.destroy();
+        server.closeAllConnections();
+        server.close(() => done());
+      }),
+  };
+}
+
+const FROZEN = {
+  time: '2026-10-23T18:40:00Z',
+  timezone: 'Asia/Tokyo',
+  network: 'local-only',
+  userAgent: 'FreezeTest/1.0 (Windows NT 10.0; Win64; x64)',
+  localStorage: { 'fixture.lang': 'lang-{lang}' },
+  random: 7,
+} as const;
+
+const BROWSER = { args: [`--host-resolver-rules=MAP ${EXTERNAL} 127.0.0.1`] };
+
+function sha(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+async function pixelAt(path: string, x: number, y: number): Promise<number[]> {
+  const { data, info } = await sharp(path).raw().toBuffer({ resolveWithObject: true });
+  const offset = (y * info.width + x) * info.channels;
+  return [...data.subarray(offset, offset + 3)];
+}
+
+/** What the page showed when `setup` ran: the proof that freeze applied before it. */
+async function pageText(page: Page): Promise<Record<string, string>> {
+  return page.evaluate(() =>
+    Object.fromEntries(
+      ['now', 'ago', 'id', 'zone', 'agent', 'stored'].map(id => [id, document.getElementById(id)?.textContent ?? '']),
+    ),
+  );
+}
+
+describe('freeze, url mode', () => {
+  let server: FreezeServer;
+  beforeAll(async () => {
+    server = await serveFreezeFixture();
+  });
+  afterAll(async () => {
+    await server.close();
+  });
+  beforeEach(() => {
+    server.hits.clear();
+  });
+
+  function config(overrides: Partial<ShowcaseConfig>) {
+    return fixtureConfig(tempDir(), {
+      target: { mode: 'url', url: `${server.url}?ext=${encodeURIComponent(server.ext)}` },
+      browser: BROWSER,
+      shots: [{ id: 'page', delayMs: 300 }],
+      ...overrides,
+    });
+  }
+
+  it('without freeze, two runs differ and the page reaches the other host', async () => {
+    const first = sha((await capture(config({}))).files[0]!.path);
+    const second = sha((await capture(config({}))).files[0]!.path);
+    expect(second).not.toBe(first);
+    expect(server.hits.get('/late.png')).toBeGreaterThan(0);
+    expect(server.hits.get('/ws')).toBeGreaterThan(0);
+    expect(server.hits.get('/font.woff2')).toBeGreaterThan(0);
+  });
+
+  it('with freeze, two runs give identical PNGs and nothing reaches the other host', async () => {
+    const seen: Record<string, string>[] = [];
+    const frozen = config({
+      freeze: FROZEN,
+      langs: ['en', 'pl'],
+      setup: async ({ page }) => {
+        seen.push(await pageText(page));
+      },
+    });
+    const first = (await capture(frozen)).files.map(file => sha(file.path));
+    const second = (await capture(frozen)).files.map(file => sha(file.path));
+    expect(second).toEqual(first);
+    // Only the stored language differs between the two languages.
+    expect(new Set(first).size).toBe(2);
+    expect([...server.hits.keys()].filter(path => path !== '/sw.js')).toEqual([]);
+    // Service workers are blocked outright, so their own requests cannot slip past the routes.
+    expect(server.hits.get('/sw.js')).toBeUndefined();
+
+    expect(seen[0]).toStrictEqual({
+      now: 'now 2026-10-23T18:40:00.000Z',
+      ago: `published ${String(Date.UTC(2026, 9, 23, 18, 40) - Date.UTC(2026, 0, 1))} ms ago`,
+      id: expect.stringMatching(/^id [a-z0-9]+$/),
+      zone: expect.stringMatching(/^zone Asia\/Tokyo Sat Oct 24 2026 03:40:00 GMT\+0900/),
+      agent: 'agent FreezeTest/1.0 (Windows NT 10.0; Win64; x64)',
+      stored: 'stored lang-en',
+    });
+    expect(seen[1]).toMatchObject({ stored: 'stored lang-pl', id: seen[0]!.id });
+  });
+
+  it('parks the pointer and reloads before every shot when asked', async () => {
+    const marks: unknown[] = [];
+    const nav = async (page: Page): Promise<void> => {
+      marks.push(await page.evaluate(() => (window as { mark?: number }).mark));
+      await page.evaluate(() => {
+        (window as { mark?: number }).mark = 1;
+      });
+    };
+    const shots = [
+      { id: 'one', nav },
+      { id: 'two', nav },
+    ];
+    const parked = await capture(config({ shots, freeze: { pointer: 'parked', reloadPerShot: true } }));
+    expect(marks).toEqual([undefined, undefined]);
+    // The bottom right corner turns red under the pointer (640x400 at 2x).
+    expect(await pixelAt(parked.files[1]!.path, 1270, 790)).toEqual([255, 0, 0]);
+
+    marks.length = 0;
+    const plain = await capture(config({ shots }));
+    expect(marks).toEqual([undefined, 1]);
+    expect(await pixelAt(plain.files[1]!.path, 1270, 790)).not.toEqual([255, 0, 0]);
+  });
+});
+
+describe('freeze, cdp mode', () => {
+  let server: FreezeServer;
+  let browser: Browser;
+  let cdpUrl: string;
+  let app: Page;
+  let pageUrl: string;
+
+  beforeAll(async () => {
+    server = await serveFreezeFixture();
+    const port = await freePort();
+    cdpUrl = `http://127.0.0.1:${String(port)}`;
+    // Stands in for an Electron app the kit attaches to, already running before the capture.
+    browser = await chromium.launch({ args: [`--remote-debugging-port=${String(port)}`, ...BROWSER.args] });
+    app = await browser.newPage({ viewport: { width: 900, height: 700 } });
+    pageUrl = `${server.url}?ext=${encodeURIComponent(server.ext)}`;
+    await app.goto(pageUrl);
+    // Let the page's own first load finish reaching the other host before the test counts requests.
+    await app.locator('#late[src]').waitFor({ state: 'attached' });
+    await app.waitForFunction(() => (document.getElementById('late') as HTMLImageElement).complete);
+  });
+  afterAll(async () => {
+    await browser.close();
+    await server.close();
+  });
+
+  it('freezes the running page after a reload, gives identical PNGs, and blocks the other host', async () => {
+    const seen: Record<string, string>[] = [];
+    const frozen = fixtureConfig(tempDir(), {
+      target: { mode: 'cdp', cdpUrl, pageMatch: '127.0.0.1' },
+      shots: [{ id: 'page', delayMs: 300 }],
+      freeze: FROZEN,
+      setup: async ({ page }) => {
+        seen.push(await pageText(page));
+      },
+    });
+    server.hits.clear();
+    const first = sha((await capture(frozen)).files[0]!.path);
+    const second = sha((await capture(frozen)).files[0]!.path);
+    expect(second).toBe(first);
+    expect(server.hits.get('/late.png')).toBeUndefined();
+    expect(server.hits.get('/font.woff2')).toBeUndefined();
+    expect(server.hits.get('/ws')).toBeUndefined();
+    expect(seen[0]).toMatchObject({
+      now: 'now 2026-10-23T18:40:00.000Z',
+      agent: 'agent FreezeTest/1.0 (Windows NT 10.0; Win64; x64)',
+      stored: 'stored lang-en',
+    });
+    expect(seen[0]?.zone).toMatch(/^zone Asia\/Tokyo /);
+
+    // Once the kit has disconnected, a reload of the app is back to its own clock, zone, agent and network.
+    server.hits.clear();
+    await app.reload();
+    const after = await pageText(app);
+    expect(after.zone).not.toMatch(/^zone Asia\/Tokyo /);
+    expect(after.agent).not.toContain('FreezeTest');
+    expect(after.now).not.toBe('now 2026-10-23T18:40:00.000Z');
+    await app.locator('#late[src]').waitFor({ state: 'attached' });
+    await app.waitForFunction(() => (document.getElementById('late') as HTMLImageElement).complete);
+    expect(server.hits.get('/late.png')).toBe(1);
+  });
+});

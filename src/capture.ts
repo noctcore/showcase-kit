@@ -6,6 +6,16 @@ import { launchBrowser, loadPlaywright } from './browser.js';
 import { isImageConfig, isTtyConfig } from './config/resolve.js';
 import type { CdpTarget, ResolvedConfig, ResolvedWebConfig, ResolvedWebShot, UrlTarget } from './config/types.js';
 import { ShowcaseError } from './errors.js';
+import {
+  freezeContextOptions,
+  freezeEmulation,
+  freezeScope,
+  freezeStorage,
+  hostOf,
+  needsReload,
+  parkPointer,
+  reloadForShot,
+} from './freeze.js';
 import { log } from './log.js';
 import { isGotoNav, navUrl, outputPath, select } from './paths.js';
 import { answers, startCommand, waitForUrl, type StartedProcess } from './process.js';
@@ -135,8 +145,14 @@ async function captureUrl(
         colorScheme: config.colorScheme,
         reducedMotion: 'reduce',
         locale: lang,
+        ...freezeContextOptions(config.freeze),
       });
       try {
+        if (config.freeze) {
+          // On the context before the first page load, so the app starts frozen and nothing needs a reload.
+          await freezeScope(context, config.freeze, hostOf(target.url));
+          await freezeStorage(context, config.freeze, lang);
+        }
         const page = await context.newPage();
         await page.goto(target.url, { waitUntil: 'load', timeout: config.timeouts.readyMs });
         await runSetup(config, page, context, lang);
@@ -181,8 +197,24 @@ async function captureCdp(
       mobile: false,
     });
     await page.emulateMedia({ colorScheme: config.colorScheme, reducedMotion: 'reduce' });
+    const { freeze } = config;
+    const undo: (() => Promise<void>)[] = [];
+    let undoStorage = async (): Promise<void> => {};
     try {
-      for (const lang of langs) {
+      if (freeze) {
+        // On the captured page only, not the app's other windows. The page is already running, so it reloads
+        // below for the clock, the seed, the storage and the WebSocket blocking to reach the app's first script.
+        undo.push(await freezeEmulation(cdp, freeze));
+        undo.push(await freezeScope(page, freeze, hostOf(page.url())));
+      }
+      for (const [index, lang] of langs.entries()) {
+        if (freeze) {
+          await undoStorage();
+          undoStorage = await freezeStorage(page, freeze, lang);
+          if (needsReload(freeze, index === 0)) {
+            await page.reload({ waitUntil: 'load', timeout: config.timeouts.readyMs });
+          }
+        }
         await runSetup(config, page, context, lang);
         const session: Session = {
           config,
@@ -199,6 +231,8 @@ async function captureCdp(
         await shootAll(session, page, shots, lang, files, failures);
       }
     } finally {
+      await undoStorage();
+      for (const step of undo) await step();
       // Undo what can be undone in someone's running window: the size override and emulated media here,
       // the injected styles after each shot. Animations finished or cancelled for the shutter stay that
       // way until the app reloads (documented in the README).
@@ -270,7 +304,9 @@ async function shootAll(
     const path = outputPath(config, config.outputs.raw, lang, shot.id);
     let style: ElementHandle | undefined;
     try {
+      if (await reloadForShot(page, config.freeze, config.timeouts.shotMs)) await waitReady(config, page);
       await navigate(session, page, shot);
+      await parkPointer(page, config.freeze);
       style = await settle(config, page, shot);
       await mkdir(dirname(path), { recursive: true });
       await session.screenshot(page, path);
