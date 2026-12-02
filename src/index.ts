@@ -1,7 +1,7 @@
 export { capture, type CaptureOptions, type CaptureResult, type CapturedFile } from './capture.js';
 export { defineConfig } from './config/define.js';
 export { CONFIG_NAMES, findConfigFile, loadConfig } from './config/load.js';
-export { isTtyConfig, resolveConfig } from './config/resolve.js';
+export { isImageConfig, isTtyConfig, resolveConfig } from './config/resolve.js';
 export { encodeAnimation, type AnimationFormat, type AnimationFrame, type EncodeOptions } from './encode.js';
 export { ConfigError, ShowcaseError } from './errors.js';
 export { frame, type FramedFile, type FrameRunOptions } from './frame/index.js';

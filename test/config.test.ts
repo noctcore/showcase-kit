@@ -78,7 +78,7 @@ describe('resolveConfig', () => {
     expect(issues).toEqual(
       expect.arrayContaining([
         'name: must be a non-empty string, got ""',
-        'target.mode: must be "url", "cdp" or "tty", got "ftp"',
+        'target.mode: must be "url", "cdp", "tty" or "image", got "ftp"',
         expect.stringMatching(/^config\.viewPort: unknown key/),
         'deviceScaleFactor: must be a number between 0.25 and 4, got number 9',
         'shots[0].id: may only contain letters, digits, "-" and "_", got "a b"',
@@ -116,7 +116,7 @@ describe('resolveConfig', () => {
       '/',
     );
     expect(config.target).toMatchObject({ mode: 'cdp', cdpUrl: 'http://127.0.0.1:9222' });
-    expect(config.shots[0]?.nav).toBe(nav);
+    expect(config.shots[0]).toMatchObject({ nav });
   });
 
   it('accepts color syntax but not url() or other non-color functions', () => {

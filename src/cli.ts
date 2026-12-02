@@ -53,7 +53,8 @@ Options:
   -h, --help            Show this help
   -v, --version         Show the version
 
-Needs Playwright with Chromium: \`npx playwright install chromium\`.`;
+Needs Playwright with Chromium: \`npx playwright install chromium\`. In image mode (target.mode "image"),
+capture needs neither, but frame, hero and portfolio still do.`;
 
 function list(value: string | undefined): string[] | undefined {
   const items = value
