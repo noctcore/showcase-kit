@@ -658,13 +658,17 @@ export interface CommonConfig {
   timeouts?: Timeouts;
 }
 
-/** Which requests leave the machine: none but local ones, or local ones plus the URL prefixes in `allow`. */
+/** Which requests the page may make: local ones only, or local ones plus the URLs in `allow`. */
 export type FreezeNetwork =
-  /** Block every http(s) and ws(s) request to a host other than loopback and the target's own origin. */
+  /** Block every http(s) and ws(s) request to a host other than loopback and the target's own host. */
   | 'local-only'
-  /** The same, but also let through URLs that start with one of these prefixes. */
+  /** The same, but also let through requests that match one of these URLs. */
   | {
-      /** URL prefixes to let through, each starting with `http://`, `https://`, `ws://` or `wss://`. */
+      /**
+       * URLs to let through: a scheme (`http://`, `https://`, `ws://` or `wss://`), a host, an optional port and an
+       * optional path, without user info, query or fragment. A request matches when its scheme, host and port are the
+       * same and its path is the entry's path or continues it after a `/`.
+       */
       allow: string[];
     };
 
@@ -682,8 +686,8 @@ export interface FreezeOptions {
   timezone?: string;
   /**
    * `'local-only'` blocks every http(s) and ws(s) request to a host other than loopback (`localhost`, `127.x.x.x`,
-   * `[::1]`) and the target's own origin, including fonts, images, WebSockets and, in url mode, service workers.
-   * `{ allow }` also lets through URLs that start with one of its prefixes.
+   * `[::1]`) and the target's own host, including fonts, images, redirects, WebSockets and, in url mode, service
+   * workers. `{ allow }` also lets through requests to the hosts and paths it lists.
    */
   network?: FreezeNetwork;
   /** The user agent the page sees, in `navigator.userAgent` and in request headers. */
@@ -929,11 +933,11 @@ export interface ResolvedWebConfig extends ResolvedCommon {
   shots: ResolvedWebShot[];
 }
 
-/** `freeze` checked: `time` in epoch milliseconds, `network` as allowed prefixes, `pointer` as coordinates. */
+/** `freeze` checked: `time` in epoch milliseconds, `network` as the allow URLs, `pointer` as coordinates. */
 export interface ResolvedFreeze {
   time: number | undefined;
   timezone: string | undefined;
-  /** `undefined`: no blocking. An array: block all but local requests and these prefixes (empty for local-only). */
+  /** `undefined`: no blocking. An array: block all but local requests and these allow URLs (empty for local-only). */
   network: string[] | undefined;
   userAgent: string | undefined;
   localStorage: Record<string, string> | undefined;

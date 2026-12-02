@@ -349,7 +349,7 @@ describe('freeze', () => {
     expect(time(ms)).toBe(ms);
   });
 
-  it('takes network allow prefixes, pointer coordinates and reloadPerShot', () => {
+  it('takes network allow URLs, with or without a path, pointer coordinates and reloadPerShot', () => {
     const config = web(
       {
         ...minimal,
@@ -393,8 +393,8 @@ describe('freeze', () => {
       'freeze.time: must be a Date, an ISO date string or epoch milliseconds, got "next friday"',
       'freeze.timezone: is not an IANA time zone such as "UTC" or "Europe/Warsaw": "Mars/Olympus"',
       'freeze.network.block: unknown key (expected one of: allow)',
-      'freeze.network.allow[0]: must be a URL prefix starting with http://, https://, ws:// or wss://, got "fonts.gstatic.com"',
-      'freeze.network.allow[1]: must be a URL prefix starting with http://, https://, ws:// or wss://, got number 7',
+      'freeze.network.allow[0]: is not a URL: "fonts.gstatic.com"',
+      'freeze.network.allow[1]: must be a URL such as "https://fonts.gstatic.com", got number 7',
       'freeze.userAgent: must be a non-empty string, got ""',
       'freeze.localStorage: must be an object of string values',
       'freeze.pointer.x: must be a number between 0 and 1439, got number 1440',
@@ -407,7 +407,33 @@ describe('freeze', () => {
       'freeze.network: must be "local-only" or { allow: [...] }, got "offline"',
     ]);
     expect(issuesOf({ ...minimal, freeze: { network: { allow: 'https://x.dev' } } })).toEqual([
-      'freeze.network.allow: must be an array of URL prefixes, got "https://x.dev"',
+      'freeze.network.allow: must be an array of URLs, got "https://x.dev"',
+    ]);
+    expect(
+      issuesOf({
+        ...minimal,
+        freeze: {
+          network: {
+            allow: [
+              'https://cdn.example.com@evil.com/a',
+              'https://cdn.example.com:x@evil.com/a',
+              'ftp://files.example.com/',
+              'file:///etc/hosts',
+              'https://cdn.example.com/a?v=1',
+              'https://cdn.example.com/#top',
+              'https://',
+            ],
+          },
+        },
+      }),
+    ).toEqual([
+      'freeze.network.allow[0]: may not contain user info (user@ or user:password@): "https://cdn.example.com@evil.com/a"',
+      'freeze.network.allow[1]: may not contain user info (user@ or user:password@): "https://cdn.example.com:x@evil.com/a"',
+      'freeze.network.allow[2]: must start with http://, https://, ws:// or wss://: "ftp://files.example.com/"',
+      'freeze.network.allow[3]: must start with http://, https://, ws:// or wss://: "file:///etc/hosts"',
+      'freeze.network.allow[4]: may not contain a query or a fragment: "https://cdn.example.com/a?v=1"',
+      'freeze.network.allow[5]: may not contain a query or a fragment: "https://cdn.example.com/#top"',
+      'freeze.network.allow[6]: is not a URL: "https://"',
     ]);
     expect(issuesOf({ ...minimal, freeze: { pointer: 'center' } })).toEqual([
       'freeze.pointer: must be "parked" or { x, y }, got "center"',

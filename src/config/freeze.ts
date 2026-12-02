@@ -12,7 +12,21 @@ export const FREEZE_KEYS = [
   'reloadPerShot',
 ] as const;
 
-const NETWORK_PREFIX = /^(https?|wss?):\/\/[^/\s]/;
+const NETWORK_SCHEMES = ['http:', 'https:', 'ws:', 'wss:'];
+
+/** Why an allow entry is refused, or undefined when it is a scheme, a host, an optional port and an optional path. */
+function allowProblem(entry: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(entry);
+  } catch {
+    return 'is not a URL';
+  }
+  if (!NETWORK_SCHEMES.includes(url.protocol)) return 'must start with http://, https://, ws:// or wss://';
+  if (url.username !== '' || url.password !== '') return 'may not contain user info (user@ or user:password@)';
+  if (url.search !== '' || url.hash !== '' || /[?#]/.test(entry)) return 'may not contain a query or a fragment';
+  return undefined;
+}
 
 function time(issues: Issues, value: unknown): number | undefined {
   if (value === undefined) return undefined;
@@ -46,15 +60,18 @@ function network(issues: Issues, value: unknown): string[] | undefined {
     checkKeys(issues, 'freeze.network', value, ['allow']);
     const { allow } = value;
     if (!Array.isArray(allow)) {
-      issues.add('freeze.network.allow', `must be an array of URL prefixes, got ${describe(allow)}`);
+      issues.add('freeze.network.allow', `must be an array of URLs, got ${describe(allow)}`);
       return [];
     }
     return allow.flatMap((entry: unknown, index) => {
-      if (typeof entry === 'string' && NETWORK_PREFIX.test(entry)) return [entry];
-      issues.add(
-        `freeze.network.allow[${String(index)}]`,
-        `must be a URL prefix starting with http://, https://, ws:// or wss://, got ${describe(entry)}`,
-      );
+      const path = `freeze.network.allow[${String(index)}]`;
+      if (typeof entry !== 'string') {
+        issues.add(path, `must be a URL such as "https://fonts.gstatic.com", got ${describe(entry)}`);
+        return [];
+      }
+      const problem = allowProblem(entry);
+      if (problem === undefined) return [entry];
+      issues.add(path, `${problem}: "${entry}"`);
       return [];
     });
   }
