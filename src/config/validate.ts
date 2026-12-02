@@ -37,8 +37,23 @@ export function describe(value: unknown): string {
 }
 
 /**
+ * Config names kept for a later version, as paths with array indexes written `[]`. A config that sets one is refused
+ * with `RESERVED_MESSAGE`, so the name can gain its meaning in a minor release without a config that set it by mistake
+ * changing behavior. Listed with the planned meaning in the config reference ("Reserved names").
+ */
+export const RESERVED_KEYS: readonly string[] = [
+  'freeze.sessionStorage',
+  'freeze.locale',
+  'shots[].viewport',
+  'shots[].colorScheme',
+  'shots[].target',
+];
+
+export const RESERVED_MESSAGE = 'reserved for a later version of showcase-kit and not supported yet';
+
+/**
  * Every key must be in `allowed`. A key that belongs to another mode gets the message in `elsewhere` (for example
- * "not used in tty mode") instead of "unknown key".
+ * "not used in tty mode") instead of "unknown key", and a reserved key (`RESERVED_KEYS`) gets `RESERVED_MESSAGE`.
  */
 export function checkKeys(
   issues: Issues,
@@ -49,7 +64,12 @@ export function checkKeys(
 ): void {
   for (const key of Object.keys(value)) {
     if (allowed.includes(key)) continue;
-    issues.add(`${path}.${key}`, (Object.hasOwn(elsewhere, key) ? elsewhere[key] : undefined) ?? `unknown key (expected one of: ${allowed.join(', ')})`);
+    const reserved = RESERVED_KEYS.includes(`${path}.${key}`.replace(/\[\d+\]/g, '[]'));
+    issues.add(
+      `${path}.${key}`,
+      (Object.hasOwn(elsewhere, key) ? elsewhere[key] : undefined) ??
+        (reserved ? RESERVED_MESSAGE : `unknown key (expected one of: ${allowed.join(', ')})`),
+    );
   }
 }
 

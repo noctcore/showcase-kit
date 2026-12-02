@@ -48,6 +48,8 @@ Invalid showcase config (showcase.config.mjs):
 - **A key of the other mode gets its own message**, such as
   `config.viewport: not used in tty mode (the image size comes from ...)`. The full list is in
   [Keys in the wrong mode](#keys-in-the-wrong-mode).
+- **Reserved names are errors too**: a name kept for a later version, such as `freeze.locale`, is refused with
+  `reserved for a later version of showcase-kit and not supported yet`. See [Reserved names](#reserved-names).
 - **Relative paths** resolve against the config file's directory, or against `root` when you set it (`root` itself
   is relative to the config file's directory). That covers the `outputs` paths, `outputs.portfolio.dir` and
   `gallery`, `target.cwd`, `hero.logo` and the `terminal.font` files.
@@ -172,3 +174,34 @@ Keys the validator refuses in a mode with a message of its own, rather than "unk
 each key in each mode.
 
 <ReferenceConfigExtras show="mode-errors" />
+
+## Reserved names
+
+These names are kept for features planned after 1.0. Setting one today is a config error
+(`reserved for a later version of showcase-kit and not supported yet`), so when a feature lands in a minor release
+no config that set the name by mistake changes behavior, and no existing key has to be renamed to make room.
+
+| Name | Planned meaning |
+| --- | --- |
+| `freeze.sessionStorage` | Seed `sessionStorage` before the page loads, the way `freeze.localStorage` seeds `localStorage`. |
+| `freeze.locale` | Pin the browser locale (`navigator.language`, `Intl` defaults). |
+| `shots[].viewport` | A viewport for one web shot, over the top-level `viewport`. In tty and image mode it stays a wrong-mode error. |
+| `shots[].colorScheme` | A color scheme for one web shot, over the top-level `colorScheme`. In tty and image mode it stays a wrong-mode error. |
+| `shots[].target` | A target for one shot, over the top-level `target`. |
+| `clips` in url and cdp mode | Web clips. They will take the same `clips` shape as tty mode (`id`, `steps`, `fps`, `formats` and the rest), with steps for a page; today `clips` and `outputs.clips` are refused in url and cdp mode. |
+
+Some existing keys are settled narrower than they could be, so they can grow without a rename:
+
+- **`freeze.network.allow` entries are URL strings**, never `RegExp`s. A later version may accept more string
+  forms, but not patterns.
+- **`freeze.random` seeds `Math.random` only.** `crypto.getRandomValues` and `crypto.randomUUID` are not touched,
+  and a later version will not widen `freeze.random` to them; a separate key would.
+- **`freeze.pointer` takes coordinates or `'parked'`.** A later pointer behavior arrives as a new value, not as a
+  new meaning for an existing one.
+
+## Target modes
+
+`target.mode` is one of `'url'`, `'cdp'`, `'tty'` and `'image'` today. A new mode is added in a **minor** release:
+it adds a member to the `Target` union and to `ResolvedConfig`, which breaks no config. Code of your own that
+switches over `target.mode` (or narrows a `ResolvedConfig` by it) must keep a `default` branch, or a type check
+that demands an exhaustive `switch` fails after the upgrade. `isTtyConfig` and `isImageConfig` keep working.

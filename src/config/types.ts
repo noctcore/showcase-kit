@@ -315,7 +315,10 @@ export interface ImageTarget {
   runTimeoutMs?: number;
 }
 
-/** How to reach the app, told apart by `mode`. */
+/**
+ * How to reach the app, told apart by `mode`. A new mode arrives in a minor release, so a `switch` over `mode` needs
+ * a `default` branch.
+ */
 export type Target = UrlTarget | CdpTarget | TtyTarget | ImageTarget;
 /** The targets captured in a browser page. */
 export type WebTarget = UrlTarget | CdpTarget;
@@ -669,7 +672,7 @@ export type FreezeNetwork =
        * optional path, without user info, query or fragment. A request matches when its scheme, host and port are the
        * same and its path is the entry's path or continues it after a `/`. A path-scoped entry never matches a path
        * with an encoded slash or backslash (`%2f`, `%5c`), an encoded percent sign (`%25`) or a `;`, which a server
-       * could read as a path outside the entry's.
+       * could read as a path outside the entry's. Entries are strings only, never `RegExp`s.
        */
       allow: string[];
     };

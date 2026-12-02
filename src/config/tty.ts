@@ -141,7 +141,8 @@ export function resolveTtyShots(issues: Issues, value: unknown, name: string): R
   return resolveShotList(issues, value, {
     name,
     allowed: ['keys', 'nav', 'restart'],
-    elsewhere: IMAGE_SHOT_KEYS,
+    // A per-shot viewport and color scheme are reserved for web shots; in tty mode they have no meaning.
+    elsewhere: { ...IMAGE_SHOT_KEYS, viewport: WEB_ONLY_KEYS.viewport ?? '', colorScheme: WEB_ONLY_KEYS.colorScheme ?? '' },
     extra: (entry, path) => {
       let nav: TtyNavFn | undefined;
       if (typeof entry.nav === 'function') {
