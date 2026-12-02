@@ -82,6 +82,21 @@ describe('isBlocked', () => {
     expect(isBlocked('https://fonts.gstatic.com/s/inter.woff2', allow, local)).toBe(false);
     expect(isBlocked('https://fonts.gstatic.com/sx', allow, local)).toBe(true);
   });
+
+  it('never matches a path-scoped entry with an encoded slash or backslash in the path', () => {
+    const allow = ['https://cdn.example.com/ok'];
+    for (const url of [
+      'https://cdn.example.com/ok/..%2fescaped',
+      'https://cdn.example.com/ok/..%2Fescaped',
+      'https://cdn.example.com/ok/..%5cescaped',
+      'https://cdn.example.com/ok/..%5Cescaped',
+    ]) {
+      expect(isBlocked(url, allow, local), url).toBe(true);
+    }
+    expect(isBlocked('https://cdn.example.com/ok/a%20b', allow, local)).toBe(false);
+    // An entry for the whole host has no path to escape.
+    expect(isBlocked('https://cdn.example.com/x/..%2fy', ['https://cdn.example.com'], local)).toBe(false);
+  });
 });
 
 describe('withGuard', () => {

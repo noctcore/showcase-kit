@@ -13,7 +13,8 @@ import type { Browser, CDPSession } from 'playwright';
  * `file:`, an Electron app's own protocol) never leave the machine and pass. A URL that does not parse is blocked.
  *
  * An allow entry matches when scheme, host and port are the same, neither side has user info, and the request path
- * equals the entry's path or continues it after a `/`.
+ * equals the entry's path or continues it after a `/`. A path-scoped entry never matches a path with an encoded slash
+ * or backslash (`%2f`, `%5c`), which a server may decode into a path outside the entry's.
  *
  * Self-contained on purpose: the kit also runs its source inside shared workers, so it may not use anything from
  * outside its own body.
@@ -41,6 +42,7 @@ export function isBlocked(url: string, allow: readonly string[], localHosts: rea
     if (request.protocol !== scope.protocol || request.host !== scope.host) return false;
     const path = scope.pathname;
     if (path === '/') return true;
+    if (/%(2f|5c)/i.test(request.pathname)) return false;
     return request.pathname === path || request.pathname.startsWith(path.endsWith('/') ? path : `${path}/`);
   });
 }
