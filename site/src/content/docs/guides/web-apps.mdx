@@ -125,7 +125,7 @@ stays on the target origin (`https://x.io/app//host/x`) instead of visiting anot
 
 ## Settling before the shutter
 
-Per shot, after `nav`, the kit:
+Per shot, after `nav` (and after resting the pointer, when `freeze.pointer` is set), the kit:
 
 1. waits for `waitFor`, a selector, to be visible (bounded by `timeouts.shotMs`);
 2. waits up to `timeouts.networkIdleMs` (default 3000) for the network to go quiet, and carries on
@@ -144,7 +144,7 @@ Use `waitFor` for content that loads after the view appears, and `delayMs` only 
 browser context with that locale, and every shot is captured once per language. Once more than one
 language is listed, output paths must contain `{lang}` so the files do not overwrite each other.
 
-`setup` runs once per language, after `ready`, with `{ page, context, lang, mode, config }`. Use it to
+`setup` runs once per language, after `ready` and after `freeze`, with `{ page, context, lang, mode, config }`. Use it to
 switch the app's language, seed fixture data or dismiss a first-run dialog. Setup often reloads the
 page, so afterwards the kit waits for the `load` event and for `ready` again.
 
@@ -181,6 +181,90 @@ Your part is the data. If the app needs a backend you do not want to run for scr
 data that changes (dates, counters, avatars from an API), give it a fixture mode that serves stable
 demo data, for example a `?showcase=1` query or a `localStorage` flag seeded in `setup`. Stable data is
 what makes two runs produce the same images, and committed images stop churning.
+
+## Make captures repeatable: `freeze`
+
+Even with stable data, a page can change between runs: a "3 minutes ago", a random id, a font or an
+avatar from another host that arrives late, a hover state left by the last click. The optional
+`freeze` block pins these down, so you do not have to write the same `setup` code in every project.
+Every key is off unless you set it, and a config without `freeze` captures exactly as before.
+
+```js
+freeze: {
+  time: '2026-10-23T18:40:00Z',       // Date.now() and new Date() return this, on every load
+  timezone: 'Europe/Warsaw',          // what Intl and Date#toString() see
+  network: 'local-only',              // the page reaches no host but your own
+  userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ...',
+  localStorage: { 'app.language': '{lang}', 'onboarding-done': 'true' },
+  pointer: 'parked',                  // the pointer rests in the bottom right corner before each shot
+  reloadPerShot: true,                // every shot starts from a fresh load
+},
+```
+
+- **`time`** takes a `Date`, an ISO string or epoch milliseconds. Only the clock stands still: timers
+  and animation frames keep running, so the app still boots and debounces fire.
+- **`timezone`** is an IANA name. Without it, dates render in the time zone of the machine that runs
+  the capture.
+- **`network: 'local-only'`** blocks http(s) and ws(s) requests to any host other than loopback
+  (`localhost`, `127.x.x.x`, `[::1]`) and the target's own host. A URL the kit cannot parse is
+  blocked; `data:`, `blob:` and `file:` URLs never leave the machine and are not touched. What it
+  covers:
+  - the page's own requests (fetches, images, fonts, stylesheets, scripts) and every hop of a
+    redirect: a local URL that redirects to another host is stopped before the request to that host
+    is sent;
+  - the page's WebSockets and `WebSocketStream`s;
+  - the http(s) requests, redirect hops included, of the page's frames (cross-origin ones too), of
+    its dedicated workers and the workers they start, of its frames' workers, and of every shared
+    worker that starts during the capture;
+  - service workers, which url mode turns off.
+
+  The kit blocks the requests below Playwright's routes, over a DevTools connection of its own, so
+  in url mode its Chromium's debug port is open on loopback (a random port) while the capture runs.
+  Before it holds anything, the kit refuses the endpoint on that port when it is another browser or
+  DevTools server, or when it does not list an empty browser context that the kit created over
+  Playwright's own connection to the browser it launched. It also refuses when the launched browser
+  had to fall back to `[::1]` because `127.0.0.1` was taken. A refusal fails the capture and closes
+  the launched browser, and nothing runs with the network open. A program on the same machine that
+  deliberately relays to the launched browser and imitates it is not defended against. The kit only
+  lets a request continue or fails it, so nothing that is allowed changes.
+- **`{ allow: [...] }`** lets requests through that match one of its URLs as well:
+  `allow: ['https://fonts.gstatic.com', 'https://cdn.example.com/assets']`. A request matches when its
+  scheme, host and port are exactly the entry's and its path is the entry's path or continues it after
+  a `/` (`/assets` matches `/assets/app.css`, not `/assets-old/app.css`). Hosts are never matched by
+  their beginning, so `https://cdn.example.com` does not let `https://cdn.example.com.evil.dev`
+  through. An entry with a path never matches a request whose path holds an encoded slash or backslash
+  (`%2f`, `%5c`), an encoded percent sign (`%25`, a double encoding) or a `;`, which a server could
+  read as a path outside the entry's: `/assets/..%2fadmin` is blocked. Entries may not carry user
+  info, a query or a fragment.
+- **What `network` does not cover:**
+  - WebSockets and `WebSocketStream`s opened by any worker, dedicated, nested or shared: only their
+    http(s) requests are blocked;
+  - popups: the kit holds a popup once it attaches to it, and Chromium can let the popup's first
+    requests go before that, so they are not guaranteed to be blocked;
+  - workers whose script is not an http(s) URL (`blob:`, `data:`, `file:` or an app's own protocol):
+    not verified;
+  - WebRTC (STUN and TURN), WebTransport, and DNS lookups the browser makes on its own for
+    `dns-prefetch` hints (they fetch no content).
+- **`userAgent`** sets both `navigator.userAgent` and the request header, for apps that pick a layout
+  from it.
+- **`localStorage`** entries are written in the top frame before the app's own scripts run, on every
+  page load, so the app always starts from them. `{lang}` in a value becomes the language. This
+  replaces seeding in `setup` followed by a reload.
+- **`pointer`** moves the pointer before every shot, after `nav`: `'parked'` is the bottom right
+  corner of the viewport, or give `{ x, y }` in CSS pixels if something sits there.
+- **`reloadPerShot`** reloads the page before every shot's `nav`, so shots do not depend on each
+  other. Leave it off when a shot builds on the one before it.
+- **`random`** (a seed, not in the example) makes `Math.random()` return the same sequence on every
+  load. It is opt in for a reason: an app that builds ids from `Math.random()` can then hand out an
+  id it already used, after a reload or across tabs. `crypto.getRandomValues()` and
+  `crypto.randomUUID()` are not touched.
+
+In url mode all of it is set on the browser context before the first page load, so nothing needs a
+reload. `freeze` runs before `setup`, which stays the escape hatch for anything it does not cover.
+`freeze` is not accepted in tty mode, where the kit already pins the terminal's environment (see
+[Terminal determinism](/showcase-kit/guides/terminal-determinism/)), nor in image mode, where nothing is
+rendered: freeze the app inside `target.run` instead. For what `freeze` can and cannot
+do in an app you attach to, see [Electron](/showcase-kit/guides/electron/#freeze-in-cdp-mode).
 
 ## When a shot fails
 

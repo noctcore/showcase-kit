@@ -107,6 +107,12 @@ describe('image mode config', () => {
     );
   });
 
+  it('refuses freeze: the images already exist, so there is no page to freeze', () => {
+    expect(issuesOf({ ...minimal, freeze: { time: 0, network: 'local-only' } })).toEqual([
+      'config.freeze: not used in image mode (nothing is rendered; freeze the app inside target.run instead)',
+    ]);
+  });
+
   it('refuses clips and the terminal look, with the reason', () => {
     expect(issuesOf({ ...minimal, terminal: {} })).toEqual(['config.terminal: only used in tty mode']);
     expect(issuesOf({ ...minimal, clips: [] })).toEqual([

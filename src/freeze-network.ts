@@ -1,0 +1,394 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { ShowcaseError } from './errors.js';
+
+// `freeze.network` below Playwright's routes. The routes see only the first request of a redirect chain and nothing a
+// shared worker sends, so the kit also opens a DevTools connection of its own and holds each target it covers with
+// `Fetch` on that target's own session: blocked requests fail before they are sent, the rest continue untouched. It never
+// answers a request itself, so nothing that is allowed changes.
+//
+// Covered: the pages the kit holds (every page in url mode, held before its first navigation; the captured page in cdp
+// mode), whose own `Fetch` also sees the requests of their frames (cross-origin ones too) and of their dedicated and
+// nested workers, and every shared worker that starts while the kit is attached (held on its first line). Popups of a
+// held page are held too, but Chromium can let a popup's first requests go before the kit's session is in place, so
+// they are not guaranteed. In cdp mode, windows, frames and shared workers that were already running are left alone.
+// WebSockets never pass through `Fetch`: Playwright's `routeWebSocket` and a `WebSocketStream` guard block the page's;
+// workers' are not blocked.
+//
+// The kit attaches with flattened sessions, which Playwright's `CDPSession` cannot address, so it speaks the protocol
+// over its own WebSocket. Closing that socket, or the kit dying, detaches every session it opened.
+
+/**
+ * True when `freeze.network` blocks this URL: an http(s) or ws(s) request to a host that is not loopback, not one of
+ * `localHosts` (the target's `host:port`), and not matched by an `allow` entry. Other schemes (`data:`, `blob:`,
+ * `file:`, an Electron app's own protocol) never leave the machine and pass. A URL that does not parse is blocked.
+ *
+ * An allow entry matches when scheme, host and port are the same, neither side has user info, and the request path
+ * equals the entry's path or continues it after a `/`. A path-scoped entry never matches a path with an encoded slash
+ * or backslash (`%2f`, `%5c`), an encoded percent sign (`%25`, which a second decoding turns into either), or a `;`
+ * (a path parameter some servers strip), since a server may read any of them as a path outside the entry's.
+ *
+ * Self-contained on purpose: the kit also runs its source in the page, to guard `WebSocketStream`, so it may not use
+ * anything from outside its own body.
+ */
+export function isBlocked(url: string, allow: readonly string[], localHosts: readonly string[]): boolean {
+  let request: URL;
+  try {
+    request = new URL(url);
+  } catch {
+    return true;
+  }
+  if (!['http:', 'https:', 'ws:', 'wss:'].includes(request.protocol)) return false;
+  // `URL.hostname` keeps the brackets of an IPv6 address.
+  const host = request.hostname;
+  const loopback = host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host);
+  if (loopback || localHosts.includes(request.host)) return false;
+  return !allow.some(entry => {
+    let scope: URL;
+    try {
+      scope = new URL(entry);
+    } catch {
+      return false;
+    }
+    if (request.username !== '' || request.password !== '' || scope.username !== '' || scope.password !== '') return false;
+    if (request.protocol !== scope.protocol || request.host !== scope.host) return false;
+    const path = scope.pathname;
+    if (path === '/') return true;
+    if (/%(2f|5c|25)|;/i.test(request.pathname)) return false;
+    return request.pathname === path || request.pathname.startsWith(path.endsWith('/') ? path : `${path}/`);
+  });
+}
+
+/** How long the kit waits on any one DevTools command. */
+const COMMAND_MS = 10_000;
+
+/** A DevTools message: a reply to a command, or an event from the browser or one of the kit's sessions. */
+interface Message {
+  id?: number;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  error?: { message: string };
+  sessionId?: string;
+}
+
+/** The kit's own DevTools connection, speaking the flattened protocol (every session over one socket). */
+class DevTools {
+  private nextId = 1;
+  private readonly pending = new Map<number, (message: Message) => void>();
+
+  private constructor(
+    private readonly socket: WebSocket,
+    private readonly onEvent: (message: Message) => void,
+  ) {
+    socket.addEventListener('message', event => {
+      const message = JSON.parse(String(event.data)) as Message;
+      if (message.id === undefined) onEvent(message);
+      else this.pending.get(message.id)?.(message);
+    });
+    socket.addEventListener('close', () => {
+      for (const settle of this.pending.values()) settle({ error: { message: 'The DevTools connection closed.' } });
+    });
+  }
+
+  static async open(url: string, onEvent: (message: Message) => void): Promise<DevTools> {
+    const socket = new WebSocket(url);
+    await new Promise<void>((resolve, reject) => {
+      socket.addEventListener('open', () => resolve(), { once: true });
+      socket.addEventListener('error', () => reject(new Error(`Could not open ${url}.`)), { once: true });
+    });
+    return new DevTools(socket, onEvent);
+  }
+
+  async send(method: string, params: object = {}, sessionId?: string): Promise<Record<string, unknown>> {
+    const id = this.nextId++;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const reply = new Promise<Message>(resolve => {
+      this.pending.set(id, resolve);
+      timer = setTimeout(() => resolve({ error: { message: `${method} got no reply.` } }), COMMAND_MS);
+    });
+    this.socket.send(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }));
+    const message = await reply;
+    clearTimeout(timer);
+    this.pending.delete(id);
+    if (message.error) throw new Error(`${method}: ${message.error.message}`);
+    return message.result ?? {};
+  }
+
+  close(): void {
+    this.socket.close();
+  }
+}
+
+/** The fields of `Target.attachedToTarget` the kit reads. */
+interface Attached {
+  sessionId: string;
+  waitingForDebugger: boolean;
+  targetInfo: { targetId: string; type: string; openerId?: string };
+}
+
+/** What `freezeNetwork` holds to `freeze.network`. */
+export interface NetworkScope {
+  /** The browser's DevTools WebSocket URL. */
+  endpoint: string;
+  /** The allow URLs. */
+  network: readonly string[];
+  /** The target's own `host:port`, which is never blocked. */
+  localHosts: readonly string[];
+  /** url mode: hold every new page. cdp mode: only the pages passed to `hold` and the popups they open. */
+  everyPage: boolean;
+  /**
+   * url mode: the id of a browser context the kit created over Playwright's own pipe, which only the launched browser
+   * can know, so the endpoint must list it before anything is held: another program may have taken the port between
+   * `freePort` and the launch. `null` in cdp mode, where both connections use the user's own `cdpUrl`.
+   */
+  mark: string | null;
+  /** url mode: the DevTools port the kit picked, checked by `refuseLoopbackFallback`. `null` in cdp mode. */
+  port: number | null;
+}
+
+/** A running `freezeNetwork`. */
+export interface NetworkFreeze {
+  /** Hold a page (by target id) to `freeze.network`, and resolve once its requests are intercepted. */
+  hold(targetId: string): Promise<void>;
+  /** Detach every session the kit opened and close its connection. */
+  undo(): Promise<void>;
+}
+
+/**
+ * Hold pages, the popups they open and every shared worker that starts from now on to `freeze.network`, over a
+ * DevTools connection of the kit's own. A page's own `Fetch` also sees the requests of its frames (cross-origin ones
+ * included) and of its dedicated and nested workers. Throws when the connection cannot be opened, so a capture never
+ * runs with the network open by mistake. The undo leaves nothing attached, paused or intercepted.
+ */
+export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze> {
+  const { network, localHosts } = scope;
+  /** Pages held or being held, by target id. */
+  const held = new Map<string, Promise<void>>();
+  const sessions = new Set<string>();
+  const work = new Set<Promise<void>>();
+  const track = (job: Promise<void>): Promise<void> => {
+    const done = job.catch(() => {}).finally(() => work.delete(done));
+    work.add(done);
+    return job;
+  };
+
+  let devtools: DevTools | undefined;
+  const send = async (method: string, params: object, sessionId?: string): Promise<Record<string, unknown>> => {
+    if (!devtools) throw new Error('The DevTools connection is not open.');
+    return devtools.send(method, params, sessionId);
+  };
+
+  /** Intercept a target's requests, then let it run if it waits. */
+  const intercept = async (sessionId: string, resume: boolean): Promise<void> => {
+    sessions.add(sessionId);
+    try {
+      await send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] }, sessionId);
+    } finally {
+      if (resume) await send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
+    }
+  };
+  /** A target the kit does not hold: let it run and drop the session. */
+  const release = async (sessionId: string, resume: boolean): Promise<void> => {
+    if (resume) await send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
+    await send('Target.detachFromTarget', { sessionId }).catch(() => {});
+  };
+
+  const onEvent = (message: Message): void => {
+    const params = message.params ?? {};
+    if (message.method === 'Fetch.requestPaused') {
+      const { requestId, request } = params as { requestId: string; request: { url: string } };
+      const blocked = isBlocked(request.url, network, localHosts);
+      // A target may close while one of its requests is paused.
+      void send(blocked ? 'Fetch.failRequest' : 'Fetch.continueRequest', blocked ? { requestId, errorReason: 'BlockedByClient' } : { requestId }, message.sessionId).catch(() => {});
+      return;
+    }
+    if (message.method === 'Target.detachedFromTarget') {
+      sessions.delete((params as { sessionId: string }).sessionId);
+      return;
+    }
+    if (message.method !== 'Target.attachedToTarget') return;
+    const { sessionId, waitingForDebugger, targetInfo } = params as unknown as Attached;
+    const { targetId, type, openerId } = targetInfo;
+    if (attaching.has(targetId)) {
+      // The kit's own attach in `hold`, which owns the session.
+      return;
+    }
+    if (!waitingForDebugger) {
+      // Already running when the kit attached: left alone.
+      track(release(sessionId, false));
+    } else if (type === 'shared_worker') {
+      track(intercept(sessionId, true));
+    } else if (scope.everyPage || (openerId !== undefined && held.has(openerId))) {
+      held.set(targetId, track(intercept(sessionId, true)));
+    } else {
+      track(release(sessionId, true));
+    }
+  };
+  /** Pages `hold` is attaching to: their attach event arrives before the reply that names the session. */
+  const attaching = new Set<string>();
+
+  try {
+    devtools = await DevTools.open(scope.endpoint, onEvent);
+  } catch (error) {
+    throw new ShowcaseError(
+      `freeze.network needs a DevTools connection of the kit's own and could not open one at ${scope.endpoint} ` +
+        `(${(error as Error).message}). The capture did not run with the network open.`,
+    );
+  }
+  if (scope.mark !== null) {
+    const listed = await send('Target.getBrowserContexts', {}).catch(() => ({}));
+    const ids = (listed as { browserContextIds?: unknown }).browserContextIds;
+    if (!Array.isArray(ids) || !ids.includes(scope.mark)) {
+      devtools?.close();
+      throw new ShowcaseError(
+        `freeze.network found a DevTools endpoint at ${scope.endpoint} that is not the browser the kit launched; ` +
+          'another program may have taken the port. The capture did not run with the network open. Run it again.',
+      );
+    }
+  }
+  if (scope.port !== null) {
+    try {
+      await refuseLoopbackFallback(scope.port);
+    } catch (error) {
+      devtools?.close();
+      throw error;
+    }
+  }
+  const undo = async (): Promise<void> => {
+    await send('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false }).catch(() => {});
+    await Promise.all(work);
+    for (const sessionId of sessions) await send('Target.detachFromTarget', { sessionId }).catch(() => {});
+    devtools?.close();
+  };
+  const hold = async (targetId: string): Promise<void> => {
+    const existing = held.get(targetId);
+    if (existing) return existing;
+    attaching.add(targetId);
+    const job = (async () => {
+      try {
+        const { sessionId } = (await send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId?: unknown };
+        if (typeof sessionId !== 'string') throw new Error(`No session for page ${targetId}.`);
+        await intercept(sessionId, false);
+      } finally {
+        attaching.delete(targetId);
+      }
+    })();
+    held.set(targetId, track(job));
+    return withTimeout(job, `The kit could not hold page ${targetId} to freeze.network.`);
+  };
+  try {
+    await send('Target.setAutoAttach', {
+      autoAttach: true,
+      waitForDebuggerOnStart: true,
+      flatten: true,
+      filter: [{ type: 'page' }, { type: 'shared_worker' }],
+    });
+  } catch (error) {
+    await undo();
+    throw error;
+  }
+  return { hold, undo };
+}
+
+/** `promise`, or a rejection with `message` after the command timeout. */
+async function withTimeout(promise: Promise<void>, message: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), COMMAND_MS);
+  });
+  try {
+    await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The browser's DevTools WebSocket URL, from an http(s) endpoint's `/json/version` or a ws(s) URL as it is. */
+export async function devToolsEndpoint(url: string): Promise<string> {
+  if (/^wss?:/.test(url)) return url;
+  const version = `${url.replace(/\/+$/, '')}/json/version`;
+  try {
+    const response = await fetch(version);
+    const { webSocketDebuggerUrl } = (await response.json()) as { webSocketDebuggerUrl?: string };
+    if (webSocketDebuggerUrl) return webSocketDebuggerUrl;
+  } catch {
+    // Reported below.
+  }
+  throw new ShowcaseError(`freeze.network could not read the browser's DevTools endpoint from ${version}.`);
+}
+
+/**
+ * url mode: refuse when `[::1]:<port>` also answers `/json/version`. Chromium binds its DevTools port on `[::1]` only
+ * when `127.0.0.1` was taken, so an answer there means `127.0.0.1` is not the launched browser.
+ */
+async function refuseLoopbackFallback(port: number): Promise<void> {
+  const url = `http://[::1]:${String(port)}/json/version`;
+  const answered = await fetch(url, { signal: AbortSignal.timeout(COMMAND_MS) }).then(
+    async response => {
+      await response.body?.cancel();
+      return true;
+    },
+    () => false,
+  );
+  if (answered) {
+    throw new ShowcaseError(
+      `freeze.network found the DevTools port ${String(port)} taken on 127.0.0.1, and the launched browser also answers ` +
+        'on [::1]; another program may be holding the port. The capture did not run with the network open. Run it again.',
+    );
+  }
+}
+
+/** A free loopback port for the url-mode browser's DevTools endpoint, which only `freeze.network` asks for. */
+export async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+/**
+ * Runs in the page: a `WebSocketStream` to a blocked URL, which `routeWebSocket` does not see, fails as a refused
+ * connection does (its `opened` and `closed` reject) instead of connecting.
+ */
+function guardWebSocketStream(blocked: typeof isBlocked, allow: readonly string[], localHosts: readonly string[]): void {
+  const scope = globalThis as unknown as { WebSocketStream?: new (url: string, options?: unknown) => unknown };
+  const original = scope.WebSocketStream;
+  if (original === undefined) return;
+  const guarded = new Proxy(original, {
+    construct(target, args: unknown[], newTarget: unknown) {
+      const href = new URL(String(args[0]), location.href).href;
+      if (!blocked(href, allow, localHosts)) return Reflect.construct(target, args, newTarget as typeof target) as object;
+      const error = new DOMException(`${href} is blocked by freeze.network`, 'NetworkError');
+      const refused = Promise.reject(error);
+      refused.catch(() => {});
+      const stream = Object.create(target.prototype as object) as Record<string, unknown>;
+      Object.defineProperties(stream, {
+        url: { value: href },
+        opened: { value: refused },
+        closed: { value: refused },
+        close: { value: () => {} },
+      });
+      return stream;
+    },
+  });
+  // `WebSocketStream.prototype.constructor` would still reach the unguarded constructor; point it at the guard, as
+  // non-enumerable as the original.
+  Object.defineProperty(original.prototype, 'constructor', {
+    value: guarded,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  scope.WebSocketStream = guarded;
+}
+
+/** The `WebSocketStream` guard as an init script for the page. */
+export function webSocketStreamGuard(network: readonly string[], localHosts: readonly string[]): string {
+  const args = [network, localHosts].map(value => JSON.stringify(value)).join(', ');
+  return `(${guardWebSocketStream.toString()})((${isBlocked.toString()}), ${args});`;
+}

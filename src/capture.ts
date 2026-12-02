@@ -6,6 +6,22 @@ import { launchBrowser, loadPlaywright } from './browser.js';
 import { isImageConfig, isTtyConfig } from './config/resolve.js';
 import type { CdpTarget, ResolvedConfig, ResolvedWebConfig, ResolvedWebShot, UrlTarget } from './config/types.js';
 import { ShowcaseError } from './errors.js';
+import {
+  devToolsEndpoint,
+  freePort,
+  freezeContextOptions,
+  freezeNetwork,
+  freezeEmulation,
+  freezeScope,
+  freezeStorage,
+  hostOf,
+  type NetworkFreeze,
+  needsReload,
+  parkPointer,
+  targetIdOf,
+  withBrowserMark,
+  reloadForShot,
+} from './freeze.js';
 import { log } from './log.js';
 import { isGotoNav, navUrl, outputPath, select } from './paths.js';
 import { answers, startCommand, waitForUrl, type StartedProcess } from './process.js';
@@ -124,10 +140,21 @@ async function captureUrl(
   shots: ResolvedWebShot[],
   langs: string[],
 ): Promise<CapturedFile[]> {
-  const browser: Browser = await launchBrowser(config);
+  const network = config.freeze?.network;
+  // `freeze.network` holds the browser's targets over a DevTools connection of the kit's own, on a loopback port.
+  const port = network === undefined ? undefined : await freePort();
+  const browser: Browser = await launchBrowser(config, port === undefined ? [] : [`--remote-debugging-port=${String(port)}`]);
   const files: CapturedFile[] = [];
   const failures: string[] = [];
+  let held: NetworkFreeze | undefined;
   try {
+    if (network !== undefined && port !== undefined) {
+      // Redirect hops, frames and workers, which the context routes below do not see.
+      const endpoint = await devToolsEndpoint(`http://127.0.0.1:${String(port)}`);
+      held = await withBrowserMark(browser, mark =>
+        freezeNetwork({ endpoint, network, localHosts: hostOf(target.url), everyPage: true, mark, port }),
+      );
+    }
     for (const lang of langs) {
       const context = await browser.newContext({
         viewport: config.viewport,
@@ -135,9 +162,17 @@ async function captureUrl(
         colorScheme: config.colorScheme,
         reducedMotion: 'reduce',
         locale: lang,
+        ...freezeContextOptions(config.freeze),
       });
       try {
+        if (config.freeze) {
+          // On the context before the first page load, so the app starts frozen and nothing needs a reload.
+          await freezeScope(context, config.freeze, hostOf(target.url));
+          await freezeStorage(context, config.freeze, lang);
+        }
         const page = await context.newPage();
+        // Before the first request, so the kit intercepts the page, its frames and workers from the start.
+        if (held) await held.hold(await targetIdOf(page));
         await page.goto(target.url, { waitUntil: 'load', timeout: config.timeouts.readyMs });
         await runSetup(config, page, context, lang);
         const session: Session = {
@@ -151,6 +186,7 @@ async function captureUrl(
       }
     }
   } finally {
+    await held?.undo();
     await browser.close();
   }
   throwOnFailures(failures, files);
@@ -181,8 +217,34 @@ async function captureCdp(
       mobile: false,
     });
     await page.emulateMedia({ colorScheme: config.colorScheme, reducedMotion: 'reduce' });
+    const { freeze } = config;
+    const nothing = async (): Promise<void> => {};
+    let undoScope = nothing;
+    let undoStorage = nothing;
+    let undoNetwork = nothing;
     try {
-      for (const lang of langs) {
+      if (freeze?.network !== undefined) {
+        // The captured page and what it starts from now on: redirect hops, frames and workers pass no page route.
+        const { targetInfo } = await cdp.send('Target.getTargetInfo');
+        const endpoint = await devToolsEndpoint(target.cdpUrl ?? '');
+        const held = await freezeNetwork({ endpoint, network: freeze.network, localHosts: hostOf(page.url()), everyPage: false, mark: null, port: null });
+        undoNetwork = () => held.undo();
+        await held.hold(targetInfo.targetId);
+      }
+      if (freeze) {
+        // On the captured page only, not the app's other windows. The page is already running, so it reloads
+        // below for the clock, the seed, the storage and the WebSocket blocking to reach the app's first script.
+        await freezeEmulation(cdp, freeze);
+        undoScope = await freezeScope(page, freeze, hostOf(page.url()));
+      }
+      for (const [index, lang] of langs.entries()) {
+        if (freeze) {
+          await undoStorage();
+          undoStorage = await freezeStorage(page, freeze, lang);
+          if (needsReload(freeze, index === 0)) {
+            await page.reload({ waitUntil: 'load', timeout: config.timeouts.readyMs });
+          }
+        }
         await runSetup(config, page, context, lang);
         const session: Session = {
           config,
@@ -199,6 +261,9 @@ async function captureCdp(
         await shootAll(session, page, shots, lang, files, failures);
       }
     } finally {
+      await undoStorage();
+      await undoScope();
+      await undoNetwork();
       // Undo what can be undone in someone's running window: the size override and emulated media here,
       // the injected styles after each shot. Animations finished or cancelled for the shutter stay that
       // way until the app reloads (documented in the README).
@@ -270,7 +335,9 @@ async function shootAll(
     const path = outputPath(config, config.outputs.raw, lang, shot.id);
     let style: ElementHandle | undefined;
     try {
+      if (await reloadForShot(page, config.freeze, config.timeouts.shotMs)) await waitReady(config, page);
       await navigate(session, page, shot);
+      await parkPointer(page, config.freeze);
       style = await settle(config, page, shot);
       await mkdir(dirname(path), { recursive: true });
       await session.screenshot(page, path);

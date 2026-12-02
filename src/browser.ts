@@ -24,10 +24,11 @@ export async function loadPlaywright(): Promise<Playwright> {
   }
 }
 
-/** Launch the Chromium that renders frames and drives url-mode captures. */
-export async function launchBrowser(config: ResolvedConfig): Promise<Browser> {
+/** Launch the Chromium that renders frames and drives url-mode captures, with `extraArgs` after the config's own. */
+export async function launchBrowser(config: ResolvedConfig, extraArgs: string[] = []): Promise<Browser> {
   const { chromium } = await loadPlaywright();
-  const { channel, executablePath, headless = true, args } = config.browser;
+  const { channel, executablePath, headless = true } = config.browser;
+  const args = extraArgs.length === 0 ? config.browser.args : [...(config.browser.args ?? []), ...extraArgs];
   try {
     return await chromium.launch({ channel, executablePath, headless, args });
   } catch (error) {

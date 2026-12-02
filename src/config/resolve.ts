@@ -3,6 +3,7 @@ import { ConfigError } from '../errors.js';
 import { trimTrailing } from '../text.js';
 import { resolveTerminalOptions } from '../tty/theme.js';
 import { DEFAULT_CLIPS, resolveClips, WEB_CLIPS_MESSAGE } from './clips.js';
+import { resolveFreeze } from './freeze.js';
 import {
   IMAGE_REJECTED_KEYS,
   IMAGE_SHOT_KEYS,
@@ -438,6 +439,7 @@ const WEB_KEYS = [
   'colorScheme',
   'langs',
   'css',
+  'freeze',
   'setup',
   'shots',
   'frame',
@@ -556,13 +558,15 @@ export function resolveConfig(input: unknown, root: string, source?: string): Re
       clips: resolveClips(issues, input.clips, name, ttyShots),
     };
   } else {
+    const viewport = resolveViewport(issues, input.viewport);
     config = {
       ...common,
       target: resolveWebTarget(issues, input.target, rootDir),
       ready: selector(issues, 'ready', input.ready),
-      viewport: resolveViewport(issues, input.viewport),
+      viewport,
       colorScheme: oneOf(issues, 'colorScheme', input.colorScheme, ['light', 'dark', 'no-preference'] as const, 'dark'),
       css: str(issues, 'css', input.css),
+      freeze: resolveFreeze(issues, input.freeze, viewport),
       setup: input.setup as ResolvedWebConfig['setup'],
       shots: webShots,
     };

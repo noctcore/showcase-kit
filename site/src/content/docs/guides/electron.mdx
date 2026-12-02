@@ -99,6 +99,40 @@ it.
 The app keeps whatever state it persists: the language you switched to, a collapsed sidebar, a
 dismissed dialog. Restore it yourself afterwards if that matters.
 
+## `freeze` in cdp mode
+
+[`freeze`](/showcase-kit/guides/web-apps/#make-captures-repeatable-freeze) works on an attached app
+too, with a few differences, because the page is already running when the kit connects:
+
+- It applies to the captured page only, not to the app's other windows, with two exceptions for
+  `network`: it also holds the popups the captured page opens (in Electron, windows it opens with
+  `window.open`), as best effort like in url mode, and every shared worker that starts while the kit is
+  attached, whichever window starts it (see below).
+- After applying it, the kit reloads the page once, so the clock, the random seed, the stored
+  entries and the WebSocket blocking are in place before the app's first script. With `localStorage`
+  set, it reloads again for each further language, to write that language's values.
+- The time zone and user agent are set through the kit's DevTools session and end when it
+  disconnects.
+- `network` holds the captured page as in url mode: its requests and redirect hops, its WebSockets and
+  `WebSocketStream`s, and the http(s) requests of its frames and workers. The reload restarts the
+  page's workers, so they are held from their first request, and so is every shared worker that
+  starts while the kit is attached, including one another window starts. Requests that such a
+  worker made during the capture and that were blocked stay failed after the kit disconnects: the
+  worker does not retry them by itself, so reload the window that uses it if it needs them. Not
+  covered, besides the gaps listed for url mode: the app's
+  other windows; frames, workers and shared workers that were already running when the kit attached
+  (a shared worker that another window keeps alive does not restart with the reload); service
+  workers, which the kit cannot turn off in a running app; and requests from Electron's main process,
+  which never pass through the browser.
+- For `network` the kit opens a DevTools connection of its own to `cdpUrl`. When the capture ends,
+  or fails (an error in `setup`, for one), it detaches every session it opened and closes that
+  connection, and if the kit itself dies the connection closes with it. Nothing stays attached,
+  paused or intercepted: the app's windows and workers reach the network as before, without a
+  reload.
+- The `localStorage` entries stay in the app's storage after the capture, as anything `setup` writes
+  does. The clock, the seed and the page's WebSocket blocking stay in the open page until it reloads:
+  reload the window after a capture, as for animations above.
+
 ## Paths in cdp mode
 
 A `nav` path resolves against the URL of the page being captured, as a link on that page would, so

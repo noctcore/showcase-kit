@@ -22,6 +22,7 @@ export const WEB_ONLY_KEYS: Readonly<Record<string, string>> = {
     'not used in tty mode (the image size comes from target.cols, target.rows, terminal.font.size and terminal.padding)',
   colorScheme: 'not used in tty mode (set terminal.theme)',
   css: 'not used in tty mode',
+  freeze: 'not used in tty mode (the kit already pins the terminal app\'s environment, TZ=UTC among it)',
 };
 
 /** Top-level keys that only make sense for a terminal. */

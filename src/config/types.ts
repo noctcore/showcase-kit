@@ -658,6 +658,78 @@ export interface CommonConfig {
   timeouts?: Timeouts;
 }
 
+/** Which requests the page may make: local ones only, or local ones plus the URLs in `allow`. */
+export type FreezeNetwork =
+  /** Block every http(s) and ws(s) request to a host other than loopback and the target's own host. */
+  | 'local-only'
+  /** The same, but also let through requests that match one of these URLs. */
+  | {
+      /**
+       * URLs to let through: a scheme (`http://`, `https://`, `ws://` or `wss://`), a host, an optional port and an
+       * optional path, without user info, query or fragment. A request matches when its scheme, host and port are the
+       * same and its path is the entry's path or continues it after a `/`. A path-scoped entry never matches a path
+       * with an encoded slash or backslash (`%2f`, `%5c`), an encoded percent sign (`%25`) or a `;`, which a server
+       * could read as a path outside the entry's.
+       */
+      allow: string[];
+    };
+
+/**
+ * Settings that make url and cdp captures repeatable, applied before `setup` (which stays the escape hatch). Every
+ * key is off unless set, and an unset `freeze` changes nothing.
+ */
+export interface FreezeOptions {
+  /**
+   * The instant `Date.now()` and `new Date()` return, on every page load: a `Date`, an ISO date string or
+   * milliseconds since the epoch. Timers keep running; only the clock stands still.
+   */
+  time?: Date | string | number;
+  /** IANA time zone the page sees, such as `'UTC'` or `'Europe/Warsaw'`. */
+  timezone?: string;
+  /**
+   * `'local-only'` blocks http(s) and ws(s) requests to any host other than loopback (`localhost`, `127.x.x.x`,
+   * `[::1]`) and the target's own host: the page's requests and every redirect hop, its WebSockets and
+   * `WebSocketStream`s, the http(s) requests of its frames and its dedicated and nested workers, and of shared workers
+   * that start during the capture; url mode also turns service workers off. `{ allow }` also lets through requests to
+   * the hosts and paths it lists. Not covered: workers' WebSockets and `WebSocketStream`s, popups (not guaranteed),
+   * workers whose script is not an http(s) URL (`blob:`, `data:`, `file:`, an app's own protocol), WebRTC,
+   * WebTransport and the browser's own DNS prefetching; in cdp mode also the app's other windows, anything already
+   * running when the kit attached, service workers and Electron's main process.
+   */
+  network?: FreezeNetwork;
+  /** The user agent the page sees, in `navigator.userAgent` and in request headers. */
+  userAgent?: string;
+  /**
+   * `localStorage` entries written in the top frame before the app's scripts run, on every page load. `{lang}` in a
+   * value becomes the language.
+   */
+  localStorage?: Record<string, string>;
+  /**
+   * Where the pointer rests before every shot, so nothing shows a hover state: `'parked'` is the bottom right corner
+   * of the viewport, or give CSS pixel coordinates.
+   */
+  pointer?:
+    /** The bottom right corner of the viewport. */
+    | 'parked'
+    /** A point in CSS pixels, inside the viewport. */
+    | {
+        /** CSS pixels from the left edge. */
+        x: number;
+        /** CSS pixels from the top edge. */
+        y: number;
+      };
+  /**
+   * Seed for `Math.random`, so it returns the same sequence on every page load. Opt in: an app that builds ids from
+   * `Math.random` can then repeat an id it already handed out. `crypto` is not touched.
+   */
+  random?: number;
+  /**
+   * Reload the page before every shot, so each starts from a fresh load instead of where the last one ended. Off
+   * unless `true`.
+   */
+  reloadPerShot?: boolean;
+}
+
 /** A web app captured in a browser page: `mode: 'url'` or `mode: 'cdp'`. */
 export interface WebConfig extends CommonConfig {
   /** How to reach the app: `mode: 'url'` or `mode: 'cdp'`. */
@@ -681,6 +753,8 @@ export interface WebConfig extends CommonConfig {
   colorScheme?: 'light' | 'dark' | 'no-preference';
   /** Extra CSS injected before each shot, for example to hide dev overlays. */
   css?: string;
+  /** Pin the clock, time zone, network, user agent, storage, pointer and randomness, before `setup` runs. */
+  freeze?: FreezeOptions;
   /** Runs once per language after the app is ready: seed fixtures, switch locale, dismiss dialogs. */
   setup?: (ctx: SetupContext) => Promise<void> | void;
   /** The views to capture, in order. */
@@ -860,8 +934,23 @@ export interface ResolvedWebConfig extends ResolvedCommon {
   viewport: { width: number; height: number };
   colorScheme: 'light' | 'dark' | 'no-preference';
   css: string | undefined;
+  /** `undefined` when the config does not set `freeze`. */
+  freeze: ResolvedFreeze | undefined;
   setup: WebConfig['setup'];
   shots: ResolvedWebShot[];
+}
+
+/** `freeze` checked: `time` in epoch milliseconds, `network` as the allow URLs, `pointer` as coordinates. */
+export interface ResolvedFreeze {
+  time: number | undefined;
+  timezone: string | undefined;
+  /** `undefined`: no blocking. An array: block all but local requests and these allow URLs (empty for local-only). */
+  network: string[] | undefined;
+  userAgent: string | undefined;
+  localStorage: Record<string, string> | undefined;
+  pointer: { x: number; y: number } | undefined;
+  random: number | undefined;
+  reloadPerShot: boolean;
 }
 
 /** A tty mode config with every default filled in. */

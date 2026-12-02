@@ -18,6 +18,7 @@ export const IMAGE_REJECTED_KEYS: Readonly<Record<string, string>> = {
   viewport: `${NOT_IN_IMAGE_MODE} (the image size is the file's size; set deviceScaleFactor to say how many pixels make a CSS pixel)`,
   colorScheme: `${NOT_IN_IMAGE_MODE} (nothing is rendered)`,
   css: `${NOT_IN_IMAGE_MODE} (nothing is rendered)`,
+  freeze: `${NOT_IN_IMAGE_MODE} (nothing is rendered; freeze the app inside target.run instead)`,
   ready: `${NOT_IN_IMAGE_MODE} (there is no page to wait for)`,
   setup: `${NOT_IN_IMAGE_MODE} (there is no app session; use target.run to produce the images)`,
   timeouts: `${NOT_IN_IMAGE_MODE} (nothing waits; target.runTimeoutMs bounds target.run)`,
