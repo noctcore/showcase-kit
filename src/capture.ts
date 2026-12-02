@@ -44,8 +44,6 @@ export interface CapturedFile {
 
 export interface CaptureResult {
   files: CapturedFile[];
-  /** PID of the `start` command, if one was spawned (it is stopped before capture returns). */
-  startedPid?: number;
 }
 
 // Transitions would still be running when the shutter fires after a click; the caret blinks.
@@ -94,7 +92,7 @@ export async function capture(config: ResolvedConfig, options: CaptureOptions = 
       config.target.mode === 'url'
         ? await captureUrl(config, config.target, selection.shots, selection.langs)
         : await captureCdp(config, config.target, selection.shots, selection.langs);
-    return { files, startedPid: started?.pid };
+    return { files };
   } finally {
     await started?.stop();
   }

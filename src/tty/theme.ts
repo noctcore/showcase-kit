@@ -4,7 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { ShowcaseError } from '../errors.js';
 import type { ResolvedTerminalOptions, TerminalOptions, TerminalTheme } from './types.js';
 
-/** Tokyo Night. */
+/**
+ * Tokyo Night.
+ * @experimental The terminal engine may change in a minor release.
+ */
 export const DARK_THEME: TerminalTheme = {
   background: '#1a1b26',
   foreground: '#c0caf5',
@@ -15,7 +18,10 @@ export const DARK_THEME: TerminalTheme = {
   ],
 };
 
-/** Tokyo Night Day. */
+/**
+ * Tokyo Night Day.
+ * @experimental The terminal engine may change in a minor release.
+ */
 export const LIGHT_THEME: TerminalTheme = {
   background: '#e1e2e7',
   foreground: '#3760bf',
@@ -26,6 +32,10 @@ export const LIGHT_THEME: TerminalTheme = {
   ],
 };
 
+/**
+ * The terminal look's defaults: font size, line height, padding and cursor.
+ * @experimental The terminal engine may change in a minor release.
+ */
 export const TERMINAL_DEFAULTS = { size: 15, lineHeight: 1.32, padding: 12, cursor: 'hide' } as const;
 
 export const BUNDLED_FONTS = {
@@ -74,6 +84,7 @@ function positive(name: string, value: number, allowZero = false): number {
  * Fill in every default and make font paths absolute (relative to `baseDir`, the config's folder). It checks what
  * the renderer relies on (16 ansi colors, #rrggbb colors, positive sizes, font files that exist) and throws a
  * `ShowcaseError` otherwise; the config layer still owns shape checks such as unknown keys.
+ * @experimental The terminal engine may change in a minor release.
  */
 export function resolveTerminalOptions(opts: TerminalOptions | undefined, baseDir: string): ResolvedTerminalOptions {
   const theme = opts?.theme === 'light' ? LIGHT_THEME : opts?.theme === 'dark' || !opts?.theme ? DARK_THEME : opts.theme;

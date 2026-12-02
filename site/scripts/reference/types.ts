@@ -130,6 +130,8 @@ export interface ApiExport {
   kind: 'function' | 'const' | 'class' | 'interface' | 'type';
   /** True for a value you can import at runtime; false for a type-only export. */
   runtime: boolean;
+  /** `experimental` when the declaration carries an `@experimental` JSDoc tag: it may change in a minor release. */
+  tier: 'stable' | 'experimental';
   group: ApiGroup;
   /** Source file, relative to the repo root. */
   source: string;

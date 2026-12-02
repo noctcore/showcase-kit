@@ -130,6 +130,10 @@ function describe(pattern: string | RegExp): string {
   return typeof pattern === 'string' ? JSON.stringify(pattern) : String(pattern);
 }
 
+/**
+ * Starts a session. Lazily loads the PTY package with a friendly install error.
+ * @experimental The terminal engine may change in a minor release.
+ */
 export const openTtySession: OpenTtySession = async opts => {
   const [pty, Terminal] = await Promise.all([loadPty(), loadXterm()]);
   const term = new Terminal({ cols: opts.cols, rows: opts.rows, scrollback: 0, allowProposedApi: true });
