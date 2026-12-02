@@ -1,6 +1,6 @@
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, Page } from 'playwright';
 import type { ResolvedFreeze } from './config/types.js';
-import { isBlocked, processIdOf, webSocketStreamGuard } from './freeze-network.js';
+import { isBlocked, webSocketStreamGuard } from './freeze-network.js';
 
 export { devToolsEndpoint, freePort, freezeNetwork, isBlocked, type NetworkFreeze } from './freeze-network.js';
 
@@ -26,11 +26,19 @@ export async function targetIdOf(page: Page): Promise<string> {
   }
 }
 
-/** The browser's process id, over Playwright's own connection to it. */
-export async function browserPid(browser: Browser): Promise<number | undefined> {
+/**
+ * Run `use` with the id of a fresh, empty browser context created over Playwright's own pipe to `browser`: an id that
+ * only that browser knows, so a DevTools endpoint that lists it is that browser. The context is disposed afterwards.
+ */
+export async function withBrowserMark<T>(browser: Browser, use: (mark: string) => Promise<T>): Promise<T> {
   const session = await browser.newBrowserCDPSession();
   try {
-    return await processIdOf(params => session.send('SystemInfo.getProcessInfo', params));
+    const { browserContextId } = await session.send('Target.createBrowserContext', {});
+    try {
+      return await use(browserContextId);
+    } finally {
+      await session.send('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
+    }
   } finally {
     await session.detach().catch(() => {});
   }

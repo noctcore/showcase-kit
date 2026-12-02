@@ -7,7 +7,6 @@ import { isImageConfig, isTtyConfig } from './config/resolve.js';
 import type { CdpTarget, ResolvedConfig, ResolvedWebConfig, ResolvedWebShot, UrlTarget } from './config/types.js';
 import { ShowcaseError } from './errors.js';
 import {
-  browserPid,
   devToolsEndpoint,
   freePort,
   freezeContextOptions,
@@ -20,6 +19,7 @@ import {
   needsReload,
   parkPointer,
   targetIdOf,
+  withBrowserMark,
   reloadForShot,
 } from './freeze.js';
 import { log } from './log.js';
@@ -151,13 +151,9 @@ async function captureUrl(
     if (network !== undefined && port !== undefined) {
       // Redirect hops, frames and workers, which the context routes below do not see.
       const endpoint = await devToolsEndpoint(`http://127.0.0.1:${String(port)}`);
-      held = await freezeNetwork({
-        endpoint,
-        network,
-        localHosts: hostOf(target.url),
-        everyPage: true,
-        browserPid: await browserPid(browser),
-      });
+      held = await withBrowserMark(browser, mark =>
+        freezeNetwork({ endpoint, network, localHosts: hostOf(target.url), everyPage: true, mark }),
+      );
     }
     for (const lang of langs) {
       const context = await browser.newContext({
@@ -231,7 +227,7 @@ async function captureCdp(
         // The captured page and what it starts from now on: redirect hops, frames and workers pass no page route.
         const { targetInfo } = await cdp.send('Target.getTargetInfo');
         const endpoint = await devToolsEndpoint(target.cdpUrl ?? '');
-        const held = await freezeNetwork({ endpoint, network: freeze.network, localHosts: hostOf(page.url()), everyPage: false });
+        const held = await freezeNetwork({ endpoint, network: freeze.network, localHosts: hostOf(page.url()), everyPage: false, mark: null });
         undoNetwork = () => held.undo();
         await held.hold(targetInfo.targetId);
       }

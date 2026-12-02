@@ -138,10 +138,11 @@ export interface NetworkScope {
   /** url mode: hold every new page. cdp mode: only the pages passed to `hold` and the popups they open. */
   everyPage: boolean;
   /**
-   * url mode: the launched browser's process id. The endpoint must belong to that process, since another program may
-   * have taken the port between `freePort` and the launch.
+   * url mode: the id of a browser context the kit created over Playwright's own pipe, which only the launched browser
+   * can know, so the endpoint must list it before anything is held: another program may have taken the port between
+   * `freePort` and the launch. `null` in cdp mode, where both connections use the user's own `cdpUrl`.
    */
-  browserPid?: number;
+  mark: string | null;
 }
 
 /** A running `freezeNetwork`. */
@@ -233,14 +234,14 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
         `(${(error as Error).message}). The capture did not run with the network open.`,
     );
   }
-  if (scope.browserPid !== undefined) {
-    const pid = await processIdOf(params => send('SystemInfo.getProcessInfo', params)).catch(() => undefined);
-    if (pid !== scope.browserPid) {
+  if (scope.mark !== null) {
+    const listed = await send('Target.getBrowserContexts', {}).catch(() => ({}));
+    const ids = (listed as { browserContextIds?: unknown }).browserContextIds;
+    if (!Array.isArray(ids) || !ids.includes(scope.mark)) {
       devtools?.close();
       throw new ShowcaseError(
-        `freeze.network found another browser at ${scope.endpoint} (process ${String(pid)}, not the launched ` +
-          `${String(scope.browserPid)}); another program may have taken the port. The capture did not run with the ` +
-          'network open. Run it again.',
+        `freeze.network found a DevTools endpoint at ${scope.endpoint} that is not the browser the kit launched; ` +
+          'another program may have taken the port. The capture did not run with the network open. Run it again.',
       );
     }
   }
@@ -256,7 +257,8 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     attaching.add(targetId);
     const job = (async () => {
       try {
-        const { sessionId } = (await send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string };
+        const { sessionId } = (await send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId?: unknown };
+        if (typeof sessionId !== 'string') throw new Error(`No session for page ${targetId}.`);
         await intercept(sessionId, false);
       } finally {
         attaching.delete(targetId);
@@ -290,12 +292,6 @@ async function withTimeout(promise: Promise<void>, message: string): Promise<voi
   } finally {
     clearTimeout(timer);
   }
-}
-
-/** The browser process id, from `SystemInfo.getProcessInfo` sent on any DevTools connection to that browser. */
-export async function processIdOf(send: (params: Record<string, unknown>) => Promise<unknown>): Promise<number | undefined> {
-  const { processInfo } = (await send({})) as { processInfo?: { type: string; id: number }[] };
-  return processInfo?.find(info => info.type === 'browser')?.id;
 }
 
 /** The browser's DevTools WebSocket URL, from an http(s) endpoint's `/json/version` or a ws(s) URL as it is. */
