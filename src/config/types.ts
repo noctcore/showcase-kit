@@ -668,7 +668,8 @@ export type FreezeNetwork =
        * URLs to let through: a scheme (`http://`, `https://`, `ws://` or `wss://`), a host, an optional port and an
        * optional path, without user info, query or fragment. A request matches when its scheme, host and port are the
        * same and its path is the entry's path or continues it after a `/`. A path-scoped entry never matches a path
-       * with an encoded slash or backslash (`%2f`, `%5c`), which a server could decode into a path outside the entry's.
+       * with an encoded slash or backslash (`%2f`, `%5c`), an encoded percent sign (`%25`) or a `;`, which a server
+       * could read as a path outside the entry's.
        */
       allow: string[];
     };
@@ -686,11 +687,12 @@ export interface FreezeOptions {
   /** IANA time zone the page sees, such as `'UTC'` or `'Europe/Warsaw'`. */
   timezone?: string;
   /**
-   * `'local-only'` blocks every http(s) and ws(s) request to a host other than loopback (`localhost`, `127.x.x.x`,
-   * `[::1]`) and the target's own host, from the page, its frames and its dedicated and shared workers: fonts, images,
-   * every redirect hop, WebSockets and, in url mode, service workers. In cdp mode it holds the whole app while the kit
-   * is attached. `{ allow }` also lets through requests to the hosts and paths it lists. Not covered: WebRTC,
-   * WebTransport, and the WebSocket of a worker whose script is a `blob:` or `data:` URL.
+   * `'local-only'` blocks http(s) and ws(s) requests to any host other than loopback (`localhost`, `127.x.x.x`,
+   * `[::1]`) and the target's own host: the page's requests and every redirect hop, its WebSockets and
+   * `WebSocketStream`s, the http(s) requests of its frames and its dedicated and nested workers, and of shared workers
+   * that start during the capture; url mode also turns service workers off. `{ allow }` also lets through requests to
+   * the hosts and paths it lists. Not covered: workers' WebSockets, popups (not guaranteed), in cdp mode the app's
+   * other windows and anything already running when the kit attached, WebRTC and WebTransport.
    */
   network?: FreezeNetwork;
   /** The user agent the page sees, in `navigator.userAgent` and in request headers. */

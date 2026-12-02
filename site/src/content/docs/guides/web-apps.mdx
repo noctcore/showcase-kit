@@ -205,27 +205,40 @@ freeze: {
   and animation frames keep running, so the app still boots and debounces fire.
 - **`timezone`** is an IANA name. Without it, dates render in the time zone of the machine that runs
   the capture.
-- **`network: 'local-only'`** blocks every http(s) and ws(s) request to a host other than loopback
-  (`localhost`, `127.x.x.x`, `[::1]`) and the target's own host. That covers fetches, images, fonts,
-  stylesheets, scripts and WebSockets, from the page, its frames and its dedicated and shared workers,
-  and every hop of a redirect: a local URL that redirects to another host is stopped before the request
-  to that host is sent. The kit blocks requests for the whole browser over the DevTools protocol, and
-  WebSockets, which that does not see, in the page and in every worker before the worker's own first
-  line. Service workers are blocked outright in url mode. A URL the kit cannot parse is blocked.
-  `data:`, `blob:` and `file:` URLs never leave the machine and are not touched.
+- **`network: 'local-only'`** blocks http(s) and ws(s) requests to any host other than loopback
+  (`localhost`, `127.x.x.x`, `[::1]`) and the target's own host. A URL the kit cannot parse is
+  blocked; `data:`, `blob:` and `file:` URLs never leave the machine and are not touched. What it
+  covers:
+  - the page's own requests (fetches, images, fonts, stylesheets, scripts) and every hop of a
+    redirect: a local URL that redirects to another host is stopped before the request to that host
+    is sent;
+  - the page's WebSockets and `WebSocketStream`s;
+  - the http(s) requests, redirect hops included, of the page's frames (cross-origin ones too), of
+    its dedicated workers and the workers they start, of its frames' workers, and of every shared
+    worker that starts during the capture;
+  - service workers, which url mode turns off.
+
+  The kit blocks the requests below Playwright's routes, over a DevTools connection of its own, so
+  in url mode its Chromium listens on a random loopback port while the capture runs. It only lets a
+  request continue or fails it, so nothing that is allowed changes.
 - **`{ allow: [...] }`** lets requests through that match one of its URLs as well:
   `allow: ['https://fonts.gstatic.com', 'https://cdn.example.com/assets']`. A request matches when its
   scheme, host and port are exactly the entry's and its path is the entry's path or continues it after
   a `/` (`/assets` matches `/assets/app.css`, not `/assets-old/app.css`). Hosts are never matched by
   their beginning, so `https://cdn.example.com` does not let `https://cdn.example.com.evil.dev`
   through. An entry with a path never matches a request whose path holds an encoded slash or backslash
-  (`%2f`, `%5c`), which a server could decode into a path outside the entry's: `/assets/..%2fadmin` is
-  blocked. Entries may not carry user info, a query or a fragment.
-- **What `network` does not cover:** WebRTC (STUN and TURN), WebTransport, DNS lookups the browser
-  makes on its own for `dns-prefetch` hints (they fetch no content), and the WebSocket of a worker
-  whose script is a `blob:` or `data:` URL (some bundlers inline workers that way): the kit puts its
-  WebSocket guard in front of each worker script that comes over the network, and such a script does
-  not. That worker's other requests are blocked as usual.
+  (`%2f`, `%5c`), an encoded percent sign (`%25`, a double encoding) or a `;`, which a server could
+  read as a path outside the entry's: `/assets/..%2fadmin` is blocked. Entries may not carry user
+  info, a query or a fragment.
+- **What `network` does not cover:**
+  - WebSockets and `WebSocketStream`s opened by any worker, dedicated, nested or shared: only their
+    http(s) requests are blocked;
+  - popups: the kit holds a popup once it attaches to it, and Chromium can let the popup's first
+    requests go before that, so they are not guaranteed to be blocked;
+  - workers whose script is not an http(s) URL (`blob:`, `data:`, `file:` or an app's own protocol):
+    not verified;
+  - WebRTC (STUN and TURN), WebTransport, and DNS lookups the browser makes on its own for
+    `dns-prefetch` hints (they fetch no content).
 - **`userAgent`** sets both `navigator.userAgent` and the request header, for apps that pick a layout
   from it.
 - **`localStorage`** entries are written in the top frame before the app's own scripts run, on every
