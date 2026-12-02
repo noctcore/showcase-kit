@@ -5,10 +5,10 @@ import type { AddressInfo, Socket } from 'node:net';
 import { join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import sharp from 'sharp';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { capture } from '../src/capture.js';
 import type { ShowcaseConfig } from '../src/config/types.js';
-import { freezeContextOptions, isBlocked, needsReload, storageEntries } from '../src/freeze.js';
+import { freezeContextOptions, isBlocked, needsReload, storageEntries, withGuard } from '../src/freeze.js';
 import { FIXTURES, fixtureConfig, freePort, tempDir } from './helpers.js';
 
 /** A host name that is not loopback by name; the browser resolves it to the test server. */
@@ -84,6 +84,20 @@ describe('isBlocked', () => {
   });
 });
 
+describe('withGuard', () => {
+  it('puts the guard in front of a worker script', () => {
+    expect(withGuard('importScripts("a.js");', 'G()')).toBe('G();importScripts("a.js");');
+    expect(withGuard('import { x } from "./x.js";', 'G()')).toBe('G();import { x } from "./x.js";');
+  });
+
+  it('keeps a leading use strict first, after comments, so the script stays strict', () => {
+    expect(withGuard("'use strict';\nrun();", 'G()')).toBe("'use strict';G();\nrun();");
+    expect(withGuard('/*! license */\n// note\n"use strict"\nrun();', 'G()')).toBe('/*! license */\n// note\n"use strict";G();\nrun();');
+    // Only a directive counts: a string that merely starts with the words does not.
+    expect(withGuard("'use strict mode'; run();", 'G()')).toBe("G();'use strict mode'; run();");
+  });
+});
+
 describe('freeze helpers', () => {
   it('adds no context option when freeze is unset, so the context is created as before', () => {
     expect(freezeContextOptions(undefined)).toEqual({});
@@ -127,6 +141,32 @@ describe('freeze helpers', () => {
 // A 1x1 red PNG for the late image.
 const LATE_PNG = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#ff0000' } }).png().toBuffer();
 
+const SHARED_WORKER = `
+const ext = new URL(location.href).searchParams.get('ext');
+onconnect = () => {
+  fetch(ext + '/direct-shared').catch(() => {});
+  fetch('/redirect?ext=' + encodeURIComponent(ext) + '&via=shared').catch(() => {});
+  try {
+    new WebSocket(ext.replace(/^http/, 'ws') + '/ws-shared').onerror = () => {};
+  } catch {
+    // Refused by freeze.network.
+  }
+};
+`;
+
+const DEDICATED_WORKER = `
+const ext = new URL(location.href).searchParams.get('ext');
+fetch(ext + '/direct-worker').catch(() => {});
+try {
+  new WebSocket(ext.replace(/^http/, 'ws') + '/ws-worker').onerror = () => {};
+} catch {
+  // Refused by freeze.network.
+}
+`;
+
+/** What the shared and the dedicated worker reach on the other host when nothing stops them. */
+const WORKER_PATHS = ['/direct-shared', '/redirected-shared', '/ws-shared', '/direct-worker', '/ws-worker'];
+
 interface FreezeServer {
   url: string;
   /** The same server under a host name that is not loopback, for the page's `?ext=`. */
@@ -156,6 +196,16 @@ async function serveFreezeFixture(): Promise<FreezeServer> {
       response.writeHead(302, { location: `${target.searchParams.get('ext') ?? ''}/redirected-${via}` }).end();
       return;
     }
+    if (pathname === '/worker.js') {
+      response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(DEDICATED_WORKER);
+      return;
+    }
+    if (pathname === '/shared.js') {
+      // Local, so not counted: on every connection it fetches the other host directly and through a redirect, and
+      // opens a WebSocket to it.
+      response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end(SHARED_WORKER);
+      return;
+    }
     count(pathname);
     if (pathname === '/sw.js') {
       const script = "fetch(new URL(location.href).searchParams.get('ext') + '/sw-ping').catch(() => {});";
@@ -168,7 +218,7 @@ async function serveFreezeFixture(): Promise<FreezeServer> {
     }
   });
   server.on('upgrade', (request, socket: Socket) => {
-    count('/ws');
+    count(new URL(request.url ?? '/', 'http://127.0.0.1').pathname);
     socket.destroy();
   });
   server.on('connection', socket => {
@@ -251,6 +301,7 @@ describe('freeze, url mode', () => {
     expect(server.hits.get('/font.woff2')).toBeGreaterThan(0);
     expect(server.hits.get('/redirected-fetch')).toBeGreaterThan(0);
     expect(server.hits.get('/redirected-image')).toBeGreaterThan(0);
+    for (const path of WORKER_PATHS) expect(server.hits.get(path), path).toBeGreaterThan(0);
   });
 
   it('with freeze, two runs give identical PNGs and nothing reaches the other host', async () => {
@@ -328,6 +379,9 @@ describe('freeze, cdp mode', () => {
     // Let the page's own first load finish reaching the other host before the test counts requests.
     await app.locator('#late[src]').waitFor({ state: 'attached' });
     await app.waitForFunction(() => (document.getElementById('late') as HTMLImageElement).complete);
+    await vi.waitFor(() => {
+      for (const path of WORKER_PATHS) expect(server.hits.get(path), path).toBeGreaterThan(0);
+    });
   });
   afterAll(async () => {
     await browser.close();
@@ -353,6 +407,9 @@ describe('freeze, cdp mode', () => {
     expect(server.hits.get('/ws')).toBeUndefined();
     expect(server.hits.get('/redirected-fetch')).toBeUndefined();
     expect(server.hits.get('/redirected-image')).toBeUndefined();
+    // The shared worker was already running when the kit attached; it is held to freeze.network all the same, and so
+    // is the dedicated worker the reloaded page starts.
+    for (const path of WORKER_PATHS) expect(server.hits.get(path), path).toBeUndefined();
     expect(seen[0]).toMatchObject({
       now: 'now 2026-10-23T18:40:00.000Z',
       agent: 'agent FreezeTest/1.0 (Windows NT 10.0; Win64; x64)',
@@ -370,5 +427,13 @@ describe('freeze, cdp mode', () => {
     await app.locator('#late[src]').waitFor({ state: 'attached' });
     await app.waitForFunction(() => (document.getElementById('late') as HTMLImageElement).complete);
     expect(server.hits.get('/late.png')).toBe(1);
+    // The kit left nothing behind in the app: its page and workers reach the other host again.
+    await app.evaluate(async ext => {
+      await fetch(`${ext}/after-capture`).catch(() => {});
+    }, server.ext);
+    expect(server.hits.get('/after-capture')).toBe(1);
+    await vi.waitFor(() => {
+      for (const path of WORKER_PATHS) expect(server.hits.get(path), path).toBeGreaterThan(0);
+    });
   });
 });

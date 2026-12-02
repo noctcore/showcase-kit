@@ -1,5 +1,8 @@
 import type { BrowserContext, BrowserContextOptions, CDPSession, Page } from 'playwright';
 import type { ResolvedFreeze } from './config/types.js';
+import { isBlocked } from './freeze-network.js';
+
+export { freezeBrowser, isBlocked, withGuard } from './freeze-network.js';
 
 // What `freeze` does to a page. In url mode it goes on the browser context before the first page load, so nothing
 // needs a reload. In cdp mode the page is already running: the kit applies it to that page and reloads once.
@@ -11,51 +14,6 @@ type Scope = Pick<BrowserContext, 'route' | 'routeWebSocket' | 'addInitScript' |
 type Undo = () => Promise<void>;
 
 const BLOCKED_CLOSE = { code: 1008, reason: 'blocked by freeze.network' };
-
-/** Host names that never leave the machine. `URL.hostname` keeps the brackets of an IPv6 address. */
-function isLoopback(hostname: string): boolean {
-  return (
-    hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname)
-  );
-}
-
-const NETWORK_SCHEMES = ['http:', 'https:', 'ws:', 'wss:'];
-
-/**
- * Whether a request matches one `freeze.network.allow` entry: the same scheme, host and port, no user info, and a path
- * that equals the entry's path or continues it after a `/`. A host is never matched by its prefix, so
- * `https://cdn.example.com` does not let `https://cdn.example.com.evil.dev` or `https://cdn.example.com@evil.dev` through.
- */
-export function matchesAllow(request: URL, entry: string): boolean {
-  let allow: URL;
-  try {
-    allow = new URL(entry);
-  } catch {
-    return false;
-  }
-  if (request.username !== '' || request.password !== '' || allow.username !== '' || allow.password !== '') return false;
-  if (request.protocol !== allow.protocol || request.host !== allow.host) return false;
-  const path = allow.pathname;
-  if (path === '/' || request.pathname === path) return true;
-  return request.pathname.startsWith(path.endsWith('/') ? path : `${path}/`);
-}
-
-/**
- * True when `freeze.network` blocks this URL: an http(s) or ws(s) request to a host that is not loopback, not one of
- * `localHosts` (the target's `host:port`), and not matched by an `allow` entry. Other schemes (`data:`, `blob:`,
- * `file:`, an Electron app's own protocol) never leave the machine and pass. A URL that does not parse is blocked.
- */
-export function isBlocked(url: string, allow: readonly string[], localHosts: readonly string[]): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return true;
-  }
-  if (!NETWORK_SCHEMES.includes(parsed.protocol)) return false;
-  if (isLoopback(parsed.hostname) || localHosts.includes(parsed.host)) return false;
-  return !allow.some(entry => matchesAllow(parsed, entry));
-}
 
 /** The `host:port` of an http(s) URL, as a one-entry list, or nothing for any other URL. */
 export function hostOf(url: string): string[] {
@@ -140,22 +98,6 @@ export async function freezeStorage(scope: Scope, freeze: ResolvedFreeze, lang: 
   if (!freeze.localStorage) return async () => {};
   const handle = await scope.addInitScript(seedStorage, storageEntries(freeze.localStorage, lang));
   return () => dispose(handle);
-}
-
-/**
- * Block every hop of a redirect chain, on one page. Playwright's routes see only the first request of a chain and let
- * the browser follow a redirect from a local URL to a remote host, so the request reaches it. The DevTools `Fetch`
- * domain pauses each hop before it is sent, redirects included, and this fails the hops `freeze.network` blocks.
- */
-export async function blockRedirects(cdp: CDPSession, network: readonly string[], localHosts: string[]): Promise<void> {
-  cdp.on('Fetch.requestPaused', event => {
-    const params = isBlocked(event.request.url, network, localHosts)
-      ? cdp.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'BlockedByClient' })
-      : cdp.send('Fetch.continueRequest', { requestId: event.requestId });
-    // The page may close or navigate away while a request is paused.
-    params.catch(() => {});
-  });
-  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
 }
 
 /**

@@ -7,7 +7,7 @@ import { isImageConfig, isTtyConfig } from './config/resolve.js';
 import type { CdpTarget, ResolvedConfig, ResolvedWebConfig, ResolvedWebShot, UrlTarget } from './config/types.js';
 import { ShowcaseError } from './errors.js';
 import {
-  blockRedirects,
+  freezeBrowser,
   freezeContextOptions,
   freezeEmulation,
   freezeScope,
@@ -138,6 +138,9 @@ async function captureUrl(
   const browser: Browser = await launchBrowser(config);
   const files: CapturedFile[] = [];
   const failures: string[] = [];
+  const network = config.freeze?.network;
+  // Redirect hops and workers, which the context routes below do not see.
+  const undoNetwork = network === undefined ? undefined : await freezeBrowser(browser, network, hostOf(target.url));
   try {
     for (const lang of langs) {
       const context = await browser.newContext({
@@ -155,10 +158,6 @@ async function captureUrl(
           await freezeStorage(context, config.freeze, lang);
         }
         const page = await context.newPage();
-        if (config.freeze?.network !== undefined) {
-          // Before the first load: every page's own redirect hops, which the context's routes cannot see.
-          await blockRedirects(await context.newCDPSession(page), config.freeze.network, hostOf(target.url));
-        }
         await page.goto(target.url, { waitUntil: 'load', timeout: config.timeouts.readyMs });
         await runSetup(config, page, context, lang);
         const session: Session = {
@@ -172,6 +171,7 @@ async function captureUrl(
       }
     }
   } finally {
+    await undoNetwork?.();
     await browser.close();
   }
   throwOnFailures(failures, files);
@@ -206,14 +206,17 @@ async function captureCdp(
     const nothing = async (): Promise<void> => {};
     let undoScope = nothing;
     let undoStorage = nothing;
+    let undoNetwork = nothing;
     try {
+      if (freeze?.network !== undefined) {
+        // The whole app while the kit is attached: redirect hops and workers pass no page route.
+        undoNetwork = await freezeBrowser(browser, freeze.network, hostOf(page.url()));
+      }
       if (freeze) {
         // On the captured page only, not the app's other windows. The page is already running, so it reloads
         // below for the clock, the seed, the storage and the WebSocket blocking to reach the app's first script.
         await freezeEmulation(cdp, freeze);
         undoScope = await freezeScope(page, freeze, hostOf(page.url()));
-        // Fetch interception on the kit's session ends when it detaches.
-        if (freeze.network !== undefined) await blockRedirects(cdp, freeze.network, hostOf(page.url()));
       }
       for (const [index, lang] of langs.entries()) {
         if (freeze) {
@@ -241,6 +244,7 @@ async function captureCdp(
     } finally {
       await undoStorage();
       await undoScope();
+      await undoNetwork();
       // Undo what can be undone in someone's running window: the size override and emulated media here,
       // the injected styles after each shot. Animations finished or cancelled for the shutter stay that
       // way until the app reloads (documented in the README).
