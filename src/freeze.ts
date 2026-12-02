@@ -1,6 +1,6 @@
-import type { BrowserContext, BrowserContextOptions, CDPSession, Page } from 'playwright';
+import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, Page } from 'playwright';
 import type { ResolvedFreeze } from './config/types.js';
-import { isBlocked, webSocketStreamGuard } from './freeze-network.js';
+import { isBlocked, processIdOf, webSocketStreamGuard } from './freeze-network.js';
 
 export { devToolsEndpoint, freePort, freezeNetwork, isBlocked, type NetworkFreeze } from './freeze-network.js';
 
@@ -21,6 +21,16 @@ export async function targetIdOf(page: Page): Promise<string> {
   try {
     const { targetInfo } = await session.send('Target.getTargetInfo');
     return targetInfo.targetId;
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}
+
+/** The browser's process id, over Playwright's own connection to it. */
+export async function browserPid(browser: Browser): Promise<number | undefined> {
+  const session = await browser.newBrowserCDPSession();
+  try {
+    return await processIdOf(params => session.send('SystemInfo.getProcessInfo', params));
   } finally {
     await session.detach().catch(() => {});
   }

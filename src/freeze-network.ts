@@ -137,6 +137,11 @@ export interface NetworkScope {
   localHosts: readonly string[];
   /** url mode: hold every new page. cdp mode: only the pages passed to `hold` and the popups they open. */
   everyPage: boolean;
+  /**
+   * url mode: the launched browser's process id. The endpoint must belong to that process, since another program may
+   * have taken the port between `freePort` and the launch.
+   */
+  browserPid?: number;
 }
 
 /** A running `freezeNetwork`. */
@@ -228,6 +233,17 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
         `(${(error as Error).message}). The capture did not run with the network open.`,
     );
   }
+  if (scope.browserPid !== undefined) {
+    const pid = await processIdOf(params => send('SystemInfo.getProcessInfo', params)).catch(() => undefined);
+    if (pid !== scope.browserPid) {
+      devtools?.close();
+      throw new ShowcaseError(
+        `freeze.network found another browser at ${scope.endpoint} (process ${String(pid)}, not the launched ` +
+          `${String(scope.browserPid)}); another program may have taken the port. The capture did not run with the ` +
+          'network open. Run it again.',
+      );
+    }
+  }
   const undo = async (): Promise<void> => {
     await send('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false }).catch(() => {});
     await Promise.all(work);
@@ -274,6 +290,12 @@ async function withTimeout(promise: Promise<void>, message: string): Promise<voi
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** The browser process id, from `SystemInfo.getProcessInfo` sent on any DevTools connection to that browser. */
+export async function processIdOf(send: (params: Record<string, unknown>) => Promise<unknown>): Promise<number | undefined> {
+  const { processInfo } = (await send({})) as { processInfo?: { type: string; id: number }[] };
+  return processInfo?.find(info => info.type === 'browser')?.id;
 }
 
 /** The browser's DevTools WebSocket URL, from an http(s) endpoint's `/json/version` or a ws(s) URL as it is. */
