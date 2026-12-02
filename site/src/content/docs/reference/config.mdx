@@ -26,8 +26,10 @@ export default defineConfig({
 ```
 
 `target.mode` decides the kind of config. `'url'` and `'cdp'` capture a web page (**web** in the tables below);
-`'tty'` runs a terminal app (**tty**). A key marked **web only** or **tty only** works in that kind alone; an
-unmarked key works in both.
+`'tty'` runs a terminal app (**tty**); `'image'` frames images you already have (**image**), see
+[Native apps and existing images](/showcase-kit/guides/native-apps/). A key marked **web only**, **tty only** or
+**image only** works in that kind alone, and one marked **web and tty only** in those two; an unmarked key works in
+all three.
 
 ## Validation
 
@@ -73,7 +75,7 @@ From code, `resolveConfig(object, rootDir)` runs the same checks on a config obj
 
 ## target
 
-How the kit reaches the app. The `mode` picks one of three shapes.
+How the kit reaches the app. The `mode` picks one of four shapes.
 
 ### `target` in url mode
 
@@ -87,10 +89,14 @@ How the kit reaches the app. The `mode` picks one of three shapes.
 
 <ReferenceConfigTable id="target#tty" />
 
+### `target` in image mode
+
+<ReferenceConfigTable id="target#image" />
+
 ## shots
 
-The views (or terminal screens) to capture, in order. Web and tty shots share most keys; the rest are marked
-**web only** or **tty only**.
+The views (terminal screens, or images) to capture, in order. Web, tty and image shots share most keys; the rest
+are marked **web only**, **tty only** or **image only**.
 
 <ReferenceConfigTable id="shots" />
 

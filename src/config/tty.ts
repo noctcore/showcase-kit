@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import type { TerminalOptions, TerminalTheme } from '../tty/types.js';
+import { IMAGE_SHOT_KEYS, IMAGE_TARGET_KEYS } from './image.js';
 import type { ResolvedTtyShot, ResolvedTtyTarget, TtyNavFn, TtyTarget } from './types.js';
 import {
   checkKeys,
@@ -105,7 +106,7 @@ export function resolveTtyTarget(issues: Issues, value: Obj, rootDir: string): R
     'target',
     value,
     ['mode', 'command', 'cwd', 'env', 'inheritEnv', 'cols', 'rows', 'quitKey', 'inputDelayMs', 'readyTimeoutMs'],
-    WEB_TARGET_KEYS,
+    { ...WEB_TARGET_KEYS, ...IMAGE_TARGET_KEYS },
   );
   const cwd = str(issues, 'target.cwd', value.cwd);
   let quitKey: string | false = 'q';
@@ -139,7 +140,7 @@ export function resolveTtyShots(issues: Issues, value: unknown, name: string): R
   return resolveShotList(issues, value, {
     name,
     allowed: ['keys', 'nav', 'restart'],
-    elsewhere: {},
+    elsewhere: IMAGE_SHOT_KEYS,
     extra: (entry, path) => {
       let nav: TtyNavFn | undefined;
       if (typeof entry.nav === 'function') {

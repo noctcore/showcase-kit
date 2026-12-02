@@ -177,13 +177,18 @@ export interface ShotBase {
   delayMs: number;
 }
 
+const SHOT_COMMON_KEYS = ['id', 'title', 'caption', 'alt', 'waitFor', 'delayMs'];
+
 /** The fields every shot has and the checks across shots (unique ids); `extra` resolves the mode's own fields. */
 export function resolveShotList<T>(
   issues: Issues,
   value: unknown,
-  { name, allowed, elsewhere, extra }: {
+  { name, allowed, elsewhere, extra, common = SHOT_COMMON_KEYS }: {
     name: string;
+    /** The keys of this mode's shots, besides `common`. */
     allowed: readonly string[];
+    /** The keys every shot of the mode takes. */
+    common?: readonly string[];
     elsewhere: Readonly<Record<string, string>>;
     extra: (entry: Obj, path: string) => T;
   },
@@ -199,7 +204,7 @@ export function resolveShotList<T>(
       issues.add(path, `must be an object, got ${describe(entry)}`);
       return { id: `shot-${String(index)}`, title: '', caption: undefined, alt: '', delayMs: 0, ...extra({}, path) };
     }
-    checkKeys(issues, path, entry, ['id', 'title', 'caption', 'alt', 'waitFor', 'delayMs', ...allowed], elsewhere);
+    checkKeys(issues, path, entry, [...common, ...allowed], elsewhere);
     const id = str(issues, `${path}.id`, entry.id, true);
     if (id && !ID.test(id)) {
       issues.add(`${path}.id`, `may only contain letters, digits, "-" and "_", got "${id}"`);

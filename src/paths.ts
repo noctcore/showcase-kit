@@ -1,6 +1,8 @@
 import { resolve } from 'node:path';
 import type {
   ResolvedConfig,
+  ResolvedImageConfig,
+  ResolvedImageShot,
   ResolvedShot,
   ResolvedTtyConfig,
   ResolvedTtyShot,
@@ -23,6 +25,7 @@ export interface Selection<S extends ResolvedShot = ResolvedShot> {
 /** Apply `--only` and `--langs`, refusing names the config does not know so typos do not silently do nothing. */
 export function select(config: ResolvedWebConfig, only?: string[], langs?: string[]): Selection<ResolvedWebShot>;
 export function select(config: ResolvedTtyConfig, only?: string[], langs?: string[]): Selection<ResolvedTtyShot>;
+export function select(config: ResolvedImageConfig, only?: string[], langs?: string[]): Selection<ResolvedImageShot>;
 export function select(config: ResolvedConfig, only?: string[], langs?: string[]): Selection;
 export function select(config: ResolvedConfig, only?: string[], langs?: string[]): Selection {
   const shots: ResolvedShot[] = config.shots;

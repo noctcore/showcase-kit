@@ -94,6 +94,33 @@ export interface TtyShot {
   restart?: boolean;
 }
 
+/** A shot in image mode: a PNG you already have. */
+export interface ImageShot {
+  /** File name stem and `{id}` token. Letters, digits, `-` and `_`. */
+  id: string;
+  /**
+   * Human name, used in frame titles and gallery alt text.
+   * @default the shot's `id`
+   */
+  title?: string;
+  /**
+   * Caption under the image in the README table and the portfolio gallery.
+   * @default the shot's `title`
+   */
+  caption?: string;
+  /**
+   * Alt text.
+   * @default the app name and the title, as `<name>: <title>`
+   */
+  alt?: string;
+  /**
+   * The image, relative to `target.dir`: a PNG, or any format sharp reads (JPEG, WebP, GIF, AVIF, TIFF), which is
+   * converted to PNG. `{lang}`, `{id}` and `{slug}` are replaced. It may not be absolute, contain `..` or reach
+   * outside `target.dir` through a symlink.
+   */
+  src: string;
+}
+
 /** One step of a clip's timeline. Steps run on the clip's frame clock, so a key's effect shows from the next frame. */
 export type ClipStep =
   /** Keys to press, like a shot's `keys`. */
@@ -263,11 +290,36 @@ export interface TtyTarget {
   readyTimeoutMs?: number;
 }
 
+/** Existing images instead of a live app: the kit copies them and frames them, and opens no browser to capture. */
+export interface ImageTarget {
+  /** Take the shots from images you already have (a native game, an emulator, a design export). */
+  mode: 'image';
+  /** Folder the shots' `src` paths are relative to, relative to the config root. */
+  dir: string;
+  /**
+   * Shell command that makes the images (for example `python tools/shots.py`). It runs before every capture,
+   * must exit by itself, and a non-zero exit fails the capture.
+   */
+  run?: string;
+  /**
+   * Working directory for `run`, relative to the config root.
+   * @default the config root
+   */
+  cwd?: string;
+  /** Extra environment for `run`. */
+  env?: Record<string, string>;
+  /**
+   * How long `run` may take, in milliseconds, before it is stopped and the capture fails.
+   * @default `120000`
+   */
+  runTimeoutMs?: number;
+}
+
 /** How to reach the app, told apart by `mode`. */
-export type Target = UrlTarget | CdpTarget | TtyTarget;
+export type Target = UrlTarget | CdpTarget | TtyTarget | ImageTarget;
 /** The targets captured in a browser page. */
 export type WebTarget = UrlTarget | CdpTarget;
-/** The target modes: `'url'`, `'cdp'` or `'tty'`. */
+/** The target modes: `'url'`, `'cdp'`, `'tty'` or `'image'`. */
 export type Mode = Target['mode'];
 
 /** What `setup` receives in url and cdp mode. */
@@ -651,11 +703,23 @@ export interface TtyConfig extends CommonConfig {
   clips?: Clip[];
 }
 
+/** Existing images framed without a live app: `mode: 'image'`. */
+export interface ImageConfig extends CommonConfig {
+  /** Where the images are: `mode: 'image'`. */
+  target: ImageTarget;
+  /** The images to frame, in order. */
+  shots: ImageShot[];
+}
+
 /**
  * The config a `showcase.config.*` file exports. Without a type argument it is the web config, as before tty mode;
  * `defineConfig` picks the right one from `target.mode`.
  */
-export type ShowcaseConfig<M extends Mode = WebTarget['mode']> = M extends 'tty' ? TtyConfig : WebConfig;
+export type ShowcaseConfig<M extends Mode = WebTarget['mode']> = M extends 'tty'
+  ? TtyConfig
+  : M extends 'image'
+    ? ImageConfig
+    : WebConfig;
 
 /** A web shot with its defaults filled in. */
 export interface ResolvedWebShot extends Shot {
@@ -670,6 +734,13 @@ export interface ResolvedTtyShot extends TtyShot {
   alt: string;
   delayMs: number;
   restart: boolean;
+}
+
+/** An image shot with its defaults filled in. */
+export interface ResolvedImageShot extends ImageShot {
+  title: string;
+  alt: string;
+  delayMs: number;
 }
 
 /** A clip with its defaults filled in. */
@@ -688,8 +759,8 @@ export interface ResolvedClip {
   formats: ClipFormat[];
 }
 
-/** A shot of either kind. Frames, the portfolio, the hero and the README only read `id`, `title`, `alt`, `caption`. */
-export type ResolvedShot = ResolvedWebShot | ResolvedTtyShot;
+/** A shot of any kind. Frames, the portfolio, the hero and the README only read `id`, `title`, `alt`, `caption`. */
+export type ResolvedShot = ResolvedWebShot | ResolvedTtyShot | ResolvedImageShot;
 
 /** A background in its object form, with `angle` filled in. */
 export type ResolvedBackground =
@@ -757,6 +828,18 @@ export interface ResolvedTtyTarget {
   readyTimeoutMs: number;
 }
 
+/** An image target with every default filled in; `dir` and `cwd` are absolute. */
+export interface ResolvedImageTarget {
+  mode: 'image';
+  /** Absolute. */
+  dir: string;
+  run: string | undefined;
+  /** Absolute. */
+  cwd: string;
+  env: Record<string, string> | undefined;
+  runTimeoutMs: number;
+}
+
 interface ResolvedCommon {
   name: string;
   slug: string;
@@ -791,5 +874,11 @@ export interface ResolvedTtyConfig extends ResolvedCommon {
   clips: ResolvedClip[];
 }
 
-/** A validated config with every default filled in: the web or the tty kind, told apart by `target.mode`. */
-export type ResolvedConfig = ResolvedWebConfig | ResolvedTtyConfig;
+/** An image mode config with every default filled in. */
+export interface ResolvedImageConfig extends ResolvedCommon {
+  target: ResolvedImageTarget;
+  shots: ResolvedImageShot[];
+}
+
+/** A validated config with every default filled in: the web, tty or image kind, told apart by `target.mode`. */
+export type ResolvedConfig = ResolvedWebConfig | ResolvedTtyConfig | ResolvedImageConfig;

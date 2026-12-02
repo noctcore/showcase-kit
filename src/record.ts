@@ -3,7 +3,8 @@ import { dirname, relative, resolve } from 'node:path';
 import sharp from 'sharp';
 import { launchBrowser } from './browser.js';
 import { DEFAULT_CLIP_DURATION_MS, DEFAULT_MAX_FRAMES, WEB_CLIPS_MESSAGE } from './config/clips.js';
-import { isTtyConfig } from './config/resolve.js';
+import { IMAGE_REJECTED_KEYS } from './config/image.js';
+import { isImageConfig, isTtyConfig } from './config/resolve.js';
 import type { ClipFormat, ResolvedClip, ResolvedConfig, ResolvedTtyConfig } from './config/types.js';
 import { encodeAnimation, requireFfmpeg, type AnimationFrame } from './encode.js';
 import { ShowcaseError } from './errors.js';
@@ -95,7 +96,11 @@ export function splitIds(config: ResolvedConfig, only: string[] | undefined): { 
  * each unique screen rendered once, framed like the README images, and written as each of the clip's formats.
  */
 export async function record(config: ResolvedConfig, options: RecordOptions = {}): Promise<RecordedClip[]> {
-  if (!isTtyConfig(config)) throw new ShowcaseError(`Nothing to record: ${WEB_CLIPS_MESSAGE}.`);
+  if (!isTtyConfig(config)) {
+    throw new ShowcaseError(
+      `Nothing to record: ${isImageConfig(config) ? (IMAGE_REJECTED_KEYS.clips ?? '') : WEB_CLIPS_MESSAGE}.`,
+    );
+  }
   if (config.clips.length === 0) throw new ShowcaseError('Nothing to record: the config has no clips.');
   const { clips, langs } = selectClips(config, options.only, options.langs);
   return recordClips(config, clips, langs);

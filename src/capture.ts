@@ -3,7 +3,7 @@ import { dirname, relative } from 'node:path';
 import type { Browser, BrowserContext, ElementHandle, Page } from 'playwright';
 import sharp from 'sharp';
 import { launchBrowser, loadPlaywright } from './browser.js';
-import { isTtyConfig } from './config/resolve.js';
+import { isImageConfig, isTtyConfig } from './config/resolve.js';
 import type { CdpTarget, ResolvedConfig, ResolvedWebConfig, ResolvedWebShot, UrlTarget } from './config/types.js';
 import { ShowcaseError } from './errors.js';
 import { log } from './log.js';
@@ -59,6 +59,14 @@ export async function capture(config: ResolvedConfig, options: CaptureOptions = 
     // Loaded only in tty mode: it pulls in the terminal engine (xterm and the PTY package).
     const { captureTty } = await import('./tty/capture.js');
     const { files, failures } = await captureTty(config, selection.shots, selection.langs);
+    throwOnFailures(failures, files);
+    return { files };
+  }
+  if (isImageConfig(config)) {
+    const selection = select(config, options.only, options.langs);
+    // Loaded only in image mode, and it never touches Playwright: the images already exist.
+    const { captureImage } = await import('./capture-image.js');
+    const { files, failures } = await captureImage(config, selection.shots, selection.langs);
     throwOnFailures(failures, files);
     return { files };
   }

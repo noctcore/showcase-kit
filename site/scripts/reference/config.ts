@@ -21,7 +21,7 @@ import {
 } from './probe';
 import type { ConfigForm, ConfigMode, ConfigReference, ConfigRow, ConfigTable, ModeError, PathTemplate } from './types';
 
-const MODES: ConfigMode[] = ['web', 'tty'];
+const MODES: ConfigMode[] = ['web', 'tty', 'image'];
 
 export interface ConfigResult {
   reference: ConfigReference;
@@ -141,7 +141,7 @@ function has(keys: Set<string> | string[], key: string): boolean {
 /** The fixtures to ask about keys that belong to another mode. */
 function wrongModeFixtures(table: TypeTable): FixtureName[] {
   if (table.kind !== 'fields') return [];
-  if (table.variantMode) return (['url', 'cdp', 'tty'] as const).filter((name) => name !== table.variantMode);
+  if (table.variantMode) return (['url', 'cdp', 'tty', 'image'] as const).filter((name) => name !== table.variantMode);
   return fixturesOf(table);
 }
 

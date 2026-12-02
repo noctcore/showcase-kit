@@ -26,7 +26,7 @@ beforeAll(async () => {
   result = await buildConfigReference();
   tables = result.reference.tables;
   lib = (await loadLibrary()) as typeof lib;
-  for (const name of ['url', 'cdp', 'tty'] as const) resolved[name] = lib.resolveConfig(fixture(name), FIXTURE_ROOT);
+  for (const name of ['url', 'cdp', 'tty', 'image'] as const) resolved[name] = lib.resolveConfig(fixture(name), FIXTURE_ROOT);
 });
 
 /** Read `clips[].fps` out of a resolved config (arrays at index 0). */

@@ -343,10 +343,11 @@ export function extractConfigTypes(program: ts.Program = libraryProgram()): Type
   };
   const walker = new Walker(program);
   const top = walker.walkObject(root('WebConfig'), '', false, 'web');
-  top.decls.push(root('TtyConfig'));
+  top.decls.push(root('TtyConfig'), root('ImageConfig'));
   // The top level merges two roots; neither root's own JSDoc describes both.
   delete top.description;
   walker.walkObject(root('TtyConfig'), '', false, 'tty');
+  walker.walkObject(root('ImageConfig'), '', false, 'image');
 
   for (const table of walker.tables) {
     // A key with its own table needs no alias spelled out next to it.

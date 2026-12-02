@@ -4,6 +4,13 @@ import { trimTrailing } from '../text.js';
 import { resolveTerminalOptions } from '../tty/theme.js';
 import { DEFAULT_CLIPS, resolveClips, WEB_CLIPS_MESSAGE } from './clips.js';
 import {
+  IMAGE_REJECTED_KEYS,
+  IMAGE_SHOT_KEYS,
+  IMAGE_TARGET_KEYS,
+  resolveImageShots,
+  resolveImageTarget,
+} from './image.js';
+import {
   checkTerminal,
   resolveTtyShots,
   resolveTtyTarget,
@@ -20,6 +27,7 @@ import type {
   ResolvedConfig,
   ResolvedFrame,
   ResolvedHero,
+  ResolvedImageConfig,
   ResolvedPortfolio,
   ResolvedShot,
   ResolvedTtyConfig,
@@ -61,7 +69,7 @@ const ADDRESS_TOKENS = ['url', 'name', 'title', 'id', 'lang'];
 
 function resolveWebTarget(issues: Issues, value: unknown, rootDir: string): ResolvedWebConfig['target'] {
   if (!isObj(value)) {
-    issues.add('target', `must be an object with mode "url", "cdp" or "tty", got ${describe(value)}`);
+    issues.add('target', `must be an object with mode "url", "cdp", "tty" or "image", got ${describe(value)}`);
     return { mode: 'url', url: 'http://localhost', readyTimeoutMs: 60_000 };
   }
   const readyTimeoutMs = num(issues, 'target.readyTimeoutMs', value.readyTimeoutMs, 60_000, { min: 1, integer: true });
@@ -77,7 +85,7 @@ function resolveWebTarget(issues: Issues, value: unknown, rootDir: string): Reso
       'target',
       value,
       ['mode', 'url', 'start', 'cwd', 'env', 'readyTimeoutMs', 'reuseExisting'],
-      TTY_TARGET_KEYS,
+      { ...TTY_TARGET_KEYS, ...IMAGE_TARGET_KEYS },
     );
     const url = str(issues, 'target.url', value.url, true);
     if (url && !/^https?:\/\//.test(url)) {
@@ -86,7 +94,10 @@ function resolveWebTarget(issues: Issues, value: unknown, rootDir: string): Reso
     return { mode: 'url', url, ...common, reuseExisting: bool(issues, 'target.reuseExisting', value.reuseExisting, true) };
   }
   if (value.mode === 'cdp') {
-    checkKeys(issues, 'target', value, ['mode', 'cdpUrl', 'pageMatch', 'start', 'cwd', 'env', 'readyTimeoutMs'], TTY_TARGET_KEYS);
+    checkKeys(issues, 'target', value, ['mode', 'cdpUrl', 'pageMatch', 'start', 'cwd', 'env', 'readyTimeoutMs'], {
+      ...TTY_TARGET_KEYS,
+      ...IMAGE_TARGET_KEYS,
+    });
     const cdpUrl = str(issues, 'target.cdpUrl', value.cdpUrl) ?? DEFAULT_CDP_URL;
     if (!/^(https?|wss?):\/\//.test(cdpUrl)) {
       issues.add('target.cdpUrl', `must start with http://, https://, ws:// or wss://, got "${cdpUrl}"`);
@@ -98,7 +109,7 @@ function resolveWebTarget(issues: Issues, value: unknown, rootDir: string): Reso
         : str(issues, 'target.pageMatch', value.pageMatch);
     return { mode: 'cdp', cdpUrl, pageMatch, ...common };
   }
-  issues.add('target.mode', `must be "url", "cdp" or "tty", got ${describe(value.mode)}`);
+  issues.add('target.mode', `must be "url", "cdp", "tty" or "image", got ${describe(value.mode)}`);
   return { mode: 'url', url: 'http://localhost', readyTimeoutMs };
 }
 
@@ -120,7 +131,7 @@ function resolveWebShots(issues: Issues, value: unknown, name: string): Resolved
   return resolveShotList(issues, value, {
     name,
     allowed: ['nav'],
-    elsewhere: TTY_SHOT_KEYS,
+    elsewhere: { ...TTY_SHOT_KEYS, ...IMAGE_SHOT_KEYS },
     extra: (entry, path) => ({
       nav: resolveNav(issues, `${path}.nav`, entry.nav),
       waitFor: selector(issues, `${path}.waitFor`, entry.waitFor),
@@ -218,8 +229,13 @@ function resolveFrame(issues: Issues, value: unknown, mode: Mode): ResolvedFrame
   const address = pathTemplate(issues, 'frame.address', frame.address, '{url}', { allowed: ADDRESS_TOKENS, required: [] });
   if (style === 'browser' && mode === 'tty') {
     issues.add('frame.style', '"browser" needs a page with an address; a terminal app has none (use "terminal" or "window")');
-  } else if (style === 'browser' && mode === 'cdp' && address.includes('{url}')) {
-    issues.add('frame.address', 'cannot use {url} in cdp mode, where the page is not known when framing: write the address');
+  } else if (style === 'browser' && (mode === 'cdp' || mode === 'image') && address.includes('{url}')) {
+    issues.add(
+      'frame.address',
+      mode === 'cdp'
+        ? 'cannot use {url} in cdp mode, where the page is not known when framing: write the address'
+        : 'cannot use {url} in image mode, where there is no page: write the address',
+    );
   }
   return {
     style,
@@ -401,6 +417,11 @@ function slugify(name: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+/** Narrows a resolved config to image mode. */
+export function isImageConfig(config: ResolvedConfig): config is ResolvedImageConfig {
+  return config.target.mode === 'image';
+}
+
 /** Narrows a resolved config to tty mode. */
 export function isTtyConfig(config: ResolvedConfig): config is ResolvedTtyConfig {
   return config.target.mode === 'tty';
@@ -426,6 +447,7 @@ const WEB_KEYS = [
   'timeouts',
 ];
 const TTY_KEYS = [...WEB_KEYS.filter(key => !(key in WEB_ONLY_KEYS)), 'terminal', 'clips'];
+const IMAGE_KEYS = WEB_KEYS.filter(key => !(key in IMAGE_REJECTED_KEYS));
 
 /**
  * Validate a user config and fill in every default.
@@ -441,7 +463,10 @@ export function resolveConfig(input: unknown, root: string, source?: string): Re
   }
   const ttyTarget = isObj(input.target) && input.target.mode === 'tty' ? input.target : undefined;
   const tty = ttyTarget !== undefined;
+  const imageTarget = isObj(input.target) && input.target.mode === 'image' ? input.target : undefined;
+  const image = imageTarget !== undefined;
   if (tty) checkKeys(issues, 'config', input, TTY_KEYS, WEB_ONLY_KEYS);
+  else if (image) checkKeys(issues, 'config', input, IMAGE_KEYS, IMAGE_REJECTED_KEYS);
   else checkKeys(issues, 'config', input, WEB_KEYS, { ...TTY_ONLY_KEYS, clips: WEB_CLIPS_MESSAGE });
 
   const name = str(issues, 'name', input.name, true);
@@ -467,9 +492,10 @@ export function resolveConfig(input: unknown, root: string, source?: string): Re
   }
 
   const ttyShots = tty ? resolveTtyShots(issues, input.shots, name) : [];
-  const webShots = tty ? [] : resolveWebShots(issues, input.shots, name);
-  const shots: ResolvedShot[] = tty ? ttyShots : webShots;
-  const outputs = resolveOutputs(issues, input.outputs, shots, langs, tty);
+  const imageShots = image ? resolveImageShots(issues, input.shots, name) : [];
+  const webShots = tty || image ? [] : resolveWebShots(issues, input.shots, name);
+  const shots: ResolvedShot[] = tty ? ttyShots : image ? imageShots : webShots;
+  const outputs = resolveOutputs(issues, input.outputs, shots, langs, tty, image);
 
   const browser = input.browser === undefined ? {} : input.browser;
   if (isObj(browser)) {
@@ -498,7 +524,7 @@ export function resolveConfig(input: unknown, root: string, source?: string): Re
     issues.add('timeouts', `must be an object, got ${describe(timeouts)}`);
   }
 
-  const mode: Mode = tty ? 'tty' : isObj(input.target) && input.target.mode === 'cdp' ? 'cdp' : 'url';
+  const mode: Mode = tty ? 'tty' : image ? 'image' : isObj(input.target) && input.target.mode === 'cdp' ? 'cdp' : 'url';
   const frame = resolveFrame(issues, input.frame, mode);
   const common = {
     name,
@@ -514,7 +540,9 @@ export function resolveConfig(input: unknown, root: string, source?: string): Re
   };
 
   let config: ResolvedConfig;
-  if (ttyTarget) {
+  if (imageTarget) {
+    config = { ...common, target: resolveImageTarget(issues, imageTarget, rootDir), shots: imageShots };
+  } else if (ttyTarget) {
     const issuesBefore = issues.list.length;
     const terminal = checkTerminal(issues, input.terminal, rootDir);
     config = {
@@ -565,6 +593,7 @@ function resolveOutputs(
   shots: ResolvedShot[],
   langs: string[],
   tty: boolean,
+  image: boolean,
 ): ResolvedConfig['outputs'] {
   const outputs = value === undefined ? {} : value;
   if (!isObj(outputs)) {
@@ -572,7 +601,10 @@ function resolveOutputs(
     return { raw: DEFAULT_RAW, readme: DEFAULT_README, portfolio: undefined, clips: DEFAULT_CLIPS };
   }
   if (tty) checkKeys(issues, 'outputs', outputs, ['raw', 'readme', 'portfolio', 'clips']);
-  else checkKeys(issues, 'outputs', outputs, ['raw', 'readme', 'portfolio'], { clips: WEB_CLIPS_MESSAGE });
+  else {
+    const clips = image ? IMAGE_REJECTED_KEYS.clips : WEB_CLIPS_MESSAGE;
+    checkKeys(issues, 'outputs', outputs, ['raw', 'readme', 'portfolio'], clips === undefined ? {} : { clips });
+  }
   const required = langs.length > 1 ? ['id', 'lang'] : ['id'];
   const allowed = ['lang', 'id', 'slug'];
   return {
