@@ -104,9 +104,10 @@ dismissed dialog. Restore it yourself afterwards if that matters.
 [`freeze`](/showcase-kit/guides/web-apps/#make-captures-repeatable-freeze) works on an attached app
 too, with a few differences, because the page is already running when the kit connects:
 
-- It applies to the captured page only, not to the app's other windows, with one exception:
-  `network` also holds every shared worker that starts while the kit is attached, whichever window
-  starts it (see below).
+- It applies to the captured page only, not to the app's other windows, with two exceptions for
+  `network`: it also holds the popups the captured page opens (in Electron, windows it opens with
+  `window.open`), as best effort like in url mode, and every shared worker that starts while the kit is
+  attached, whichever window starts it (see below).
 - After applying it, the kit reloads the page once, so the clock, the random seed, the stored
   entries and the WebSocket blocking are in place before the app's first script. With `localStorage`
   set, it reloads again for each further language, to write that language's values.
