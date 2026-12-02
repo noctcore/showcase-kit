@@ -219,8 +219,10 @@ freeze: {
   - service workers, which url mode turns off.
 
   The kit blocks the requests below Playwright's routes, over a DevTools connection of its own, so
-  in url mode its Chromium listens on a random loopback port while the capture runs. It only lets a
-  request continue or fails it, so nothing that is allowed changes.
+  in url mode its Chromium listens on a random loopback port while the capture runs. Before it holds
+  anything, the kit checks that the browser answering on that port is the one it launched (by its
+  process id); if another program took the port, the capture fails and nothing runs with the network
+  open. It only lets a request continue or fails it, so nothing that is allowed changes.
 - **`{ allow: [...] }`** lets requests through that match one of its URLs as well:
   `allow: ['https://fonts.gstatic.com', 'https://cdn.example.com/assets']`. A request matches when its
   scheme, host and port are exactly the entry's and its path is the entry's path or continues it after

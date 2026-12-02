@@ -691,8 +691,10 @@ export interface FreezeOptions {
    * `[::1]`) and the target's own host: the page's requests and every redirect hop, its WebSockets and
    * `WebSocketStream`s, the http(s) requests of its frames and its dedicated and nested workers, and of shared workers
    * that start during the capture; url mode also turns service workers off. `{ allow }` also lets through requests to
-   * the hosts and paths it lists. Not covered: workers' WebSockets, popups (not guaranteed), in cdp mode the app's
-   * other windows and anything already running when the kit attached, WebRTC and WebTransport.
+   * the hosts and paths it lists. Not covered: workers' WebSockets and `WebSocketStream`s, popups (not guaranteed),
+   * workers whose script is not an http(s) URL (`blob:`, `data:`, `file:`, an app's own protocol), WebRTC,
+   * WebTransport and the browser's own DNS prefetching; in cdp mode also the app's other windows, anything already
+   * running when the kit attached, service workers and Electron's main process.
    */
   network?: FreezeNetwork;
   /** The user agent the page sees, in `navigator.userAgent` and in request headers. */
