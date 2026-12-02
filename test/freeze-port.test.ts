@@ -52,15 +52,25 @@ function readFrame(buffer: Buffer): { opcode: number; text: string; rest: Buffer
 
 function textFrame(text: string): Buffer {
   const payload = Buffer.from(text, 'utf8');
-  const head = payload.length < 126 ? Buffer.from([0x81, payload.length]) : Buffer.from([0x81, 126, payload.length >> 8, payload.length & 0xff]);
+  let head: Buffer;
+  if (payload.length < 126) head = Buffer.from([0x81, payload.length]);
+  else if (payload.length < 65_536) head = Buffer.from([0x81, 126, payload.length >> 8, payload.length & 0xff]);
+  else {
+    head = Buffer.alloc(10);
+    head[0] = 0x81;
+    head[1] = 127;
+    head.writeBigUInt64BE(BigInt(payload.length), 2);
+  }
   return Buffer.concat([head, payload]);
 }
 
 /**
  * A program imitating the launched browser on the DevTools port: it answers `/json/version` with its own endpoint,
  * reports the launched browser's process id (which `ps` shows anyone), and replies `{}` to every other command.
+ * With `relay`, it passes every command to the launched browser instead, which Chromium binds on `[::1]` when
+ * `127.0.0.1` is taken, and answers only `Fetch.enable` itself, so nothing would be intercepted.
  */
-async function impostor(port: number): Promise<{ commands: string[]; close: () => Promise<void> }> {
+async function impostor(port: number, relay = false): Promise<{ commands: string[]; close: () => Promise<void> }> {
   const commands: string[] = [];
   const sockets = new Set<Socket>();
   const server: Server = createServer((_request, response) => {
@@ -72,7 +82,18 @@ async function impostor(port: number): Promise<{ commands: string[]; close: () =
     socket.on('close', () => sockets.delete(socket));
     socket.on('error', () => socket.destroy());
   });
-  server.on('upgrade', (request, socket: Socket) => {
+  server.on('upgrade', async (request, socket: Socket) => {
+    let real: WebSocket | undefined;
+    const queued: string[] = [];
+    if (relay) {
+      const version = (await (await fetch(`http://[::1]:${String(port)}/json/version`)).json()) as { webSocketDebuggerUrl: string };
+      const upstream = new WebSocket(version.webSocketDebuggerUrl);
+      upstream.addEventListener('message', event => socket.write(textFrame(String(event.data))));
+      upstream.addEventListener('open', () => {
+        for (const text of queued.splice(0)) upstream.send(text);
+      });
+      real = upstream;
+    }
     const accept = createHash('sha1')
       .update(`${String(request.headers['sec-websocket-key'])}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
       .digest('base64');
@@ -84,11 +105,21 @@ async function impostor(port: number): Promise<{ commands: string[]; close: () =
         pending = frame.rest;
         if (frame.opcode === 8) {
           socket.destroy();
+          real?.close();
           return;
         }
         if (frame.opcode !== 1) continue;
-        const { id, method } = JSON.parse(frame.text) as { id: number; method: string };
+        const { id, method, sessionId } = JSON.parse(frame.text) as { id: number; method: string; sessionId?: string };
         commands.push(method);
+        if (real && method === 'Fetch.enable') {
+          socket.write(textFrame(JSON.stringify({ id, result: {}, ...(sessionId ? { sessionId } : {}) })));
+          continue;
+        }
+        if (real) {
+          if (real.readyState === WebSocket.OPEN) real.send(frame.text);
+          else queued.push(frame.text);
+          continue;
+        }
         const pid = state.launched.at(-1)?.pid;
         const result = method === 'SystemInfo.getProcessInfo' ? { processInfo: [{ type: 'browser', id: pid, cpuTime: 0 }] } : {};
         socket.write(textFrame(JSON.stringify({ id, result })));
@@ -155,6 +186,18 @@ describe('freeze.network, url mode', () => {
       // Refused before the kit asked it to hold anything.
       expect(fake.commands).not.toContain('Target.setAutoAttach');
       expect(fake.commands).not.toContain('Target.attachToTarget');
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it('fails closed when the launched browser fell back to [::1] and a program on 127.0.0.1 relays to it', async () => {
+    const fake = await impostor(state.port, true);
+    try {
+      await expect(capture(config())).rejects.toThrow(/also answers on \[::1\].* did not run with the network open/);
+      expect(state.launched[0]?.browser.isConnected()).toBe(false);
+      expect(fake.commands).not.toContain('Target.setAutoAttach');
+      expect(fake.commands).not.toContain('Fetch.enable');
     } finally {
       await fake.close();
     }

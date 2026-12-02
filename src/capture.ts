@@ -152,7 +152,7 @@ async function captureUrl(
       // Redirect hops, frames and workers, which the context routes below do not see.
       const endpoint = await devToolsEndpoint(`http://127.0.0.1:${String(port)}`);
       held = await withBrowserMark(browser, mark =>
-        freezeNetwork({ endpoint, network, localHosts: hostOf(target.url), everyPage: true, mark }),
+        freezeNetwork({ endpoint, network, localHosts: hostOf(target.url), everyPage: true, mark, port }),
       );
     }
     for (const lang of langs) {
@@ -227,7 +227,7 @@ async function captureCdp(
         // The captured page and what it starts from now on: redirect hops, frames and workers pass no page route.
         const { targetInfo } = await cdp.send('Target.getTargetInfo');
         const endpoint = await devToolsEndpoint(target.cdpUrl ?? '');
-        const held = await freezeNetwork({ endpoint, network: freeze.network, localHosts: hostOf(page.url()), everyPage: false, mark: null });
+        const held = await freezeNetwork({ endpoint, network: freeze.network, localHosts: hostOf(page.url()), everyPage: false, mark: null, port: null });
         undoNetwork = () => held.undo();
         await held.hold(targetInfo.targetId);
       }

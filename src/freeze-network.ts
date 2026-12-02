@@ -143,6 +143,8 @@ export interface NetworkScope {
    * `freePort` and the launch. `null` in cdp mode, where both connections use the user's own `cdpUrl`.
    */
   mark: string | null;
+  /** url mode: the DevTools port the kit picked, checked by `refuseLoopbackFallback`. `null` in cdp mode. */
+  port: number | null;
 }
 
 /** A running `freezeNetwork`. */
@@ -245,6 +247,14 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
       );
     }
   }
+  if (scope.port !== null) {
+    try {
+      await refuseLoopbackFallback(scope.port);
+    } catch (error) {
+      devtools?.close();
+      throw error;
+    }
+  }
   const undo = async (): Promise<void> => {
     await send('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false }).catch(() => {});
     await Promise.all(work);
@@ -306,6 +316,27 @@ export async function devToolsEndpoint(url: string): Promise<string> {
     // Reported below.
   }
   throw new ShowcaseError(`freeze.network could not read the browser's DevTools endpoint from ${version}.`);
+}
+
+/**
+ * url mode: refuse when `[::1]:<port>` also answers `/json/version`. Chromium binds its DevTools port on `[::1]` only
+ * when `127.0.0.1` was taken, so an answer there means `127.0.0.1` is not the launched browser.
+ */
+async function refuseLoopbackFallback(port: number): Promise<void> {
+  const url = `http://[::1]:${String(port)}/json/version`;
+  const answered = await fetch(url, { signal: AbortSignal.timeout(COMMAND_MS) }).then(
+    async response => {
+      await response.body?.cancel();
+      return true;
+    },
+    () => false,
+  );
+  if (answered) {
+    throw new ShowcaseError(
+      `freeze.network found the DevTools port ${String(port)} taken on 127.0.0.1, and the launched browser also answers ` +
+        'on [::1]; another program may be holding the port. The capture did not run with the network open. Run it again.',
+    );
+  }
 }
 
 /** A free loopback port for the url-mode browser's DevTools endpoint, which only `freeze.network` asks for. */
