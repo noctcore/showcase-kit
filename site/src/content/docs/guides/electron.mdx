@@ -99,6 +99,24 @@ it.
 The app keeps whatever state it persists: the language you switched to, a collapsed sidebar, a
 dismissed dialog. Restore it yourself afterwards if that matters.
 
+## `freeze` in cdp mode
+
+[`freeze`](/showcase-kit/guides/web-apps/#make-captures-repeatable-freeze) works on an attached app
+too, with a few differences, because the page is already running when the kit connects:
+
+- It applies to the captured page only, not to the app's other windows.
+- After applying it, the kit reloads the page once, so the clock, the random seed, the stored
+  entries and the WebSocket blocking are in place before the app's first script. With `localStorage`
+  set, it reloads again for each further language, to write that language's values.
+- The time zone and user agent are set through the kit's DevTools session and end when it
+  disconnects.
+- `network` blocks the page's own requests and WebSockets, but not requests made by a service worker
+  (the kit cannot turn service workers off in a running app) and not requests from Electron's main
+  process, which never pass through the page.
+- The `localStorage` entries stay in the app's storage after the capture, as anything `setup` writes
+  does. The clock, the seed and the WebSocket blocking stay in the open page until it reloads:
+  reload the window after a capture, as for animations above.
+
 ## Paths in cdp mode
 
 A `nav` path resolves against the URL of the page being captured, as a link on that page would, so

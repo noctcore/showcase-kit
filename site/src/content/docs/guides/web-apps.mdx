@@ -125,7 +125,7 @@ stays on the target origin (`https://x.io/app//host/x`) instead of visiting anot
 
 ## Settling before the shutter
 
-Per shot, after `nav`, the kit:
+Per shot, after `nav` (and after resting the pointer, when `freeze.pointer` is set), the kit:
 
 1. waits for `waitFor`, a selector, to be visible (bounded by `timeouts.shotMs`);
 2. waits up to `timeouts.networkIdleMs` (default 3000) for the network to go quiet, and carries on
@@ -144,7 +144,7 @@ Use `waitFor` for content that loads after the view appears, and `delayMs` only 
 browser context with that locale, and every shot is captured once per language. Once more than one
 language is listed, output paths must contain `{lang}` so the files do not overwrite each other.
 
-`setup` runs once per language, after `ready`, with `{ page, context, lang, mode, config }`. Use it to
+`setup` runs once per language, after `ready` and after `freeze`, with `{ page, context, lang, mode, config }`. Use it to
 switch the app's language, seed fixture data or dismiss a first-run dialog. Setup often reloads the
 page, so afterwards the kit waits for the `load` event and for `ready` again.
 
@@ -181,6 +181,56 @@ Your part is the data. If the app needs a backend you do not want to run for scr
 data that changes (dates, counters, avatars from an API), give it a fixture mode that serves stable
 demo data, for example a `?showcase=1` query or a `localStorage` flag seeded in `setup`. Stable data is
 what makes two runs produce the same images, and committed images stop churning.
+
+## Make captures repeatable: `freeze`
+
+Even with stable data, a page can change between runs: a "3 minutes ago", a random id, a font or an
+avatar from another host that arrives late, a hover state left by the last click. The optional
+`freeze` block pins these down, so you do not have to write the same `setup` code in every project.
+Every key is off unless you set it, and a config without `freeze` captures exactly as before.
+
+```js
+freeze: {
+  time: '2026-10-23T18:40:00Z',       // Date.now() and new Date() return this, on every load
+  timezone: 'Europe/Warsaw',          // what Intl and Date#toString() see
+  network: 'local-only',              // nothing leaves the machine
+  userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ...',
+  localStorage: { 'app.language': '{lang}', 'onboarding-done': 'true' },
+  pointer: 'parked',                  // the pointer rests in the bottom right corner before each shot
+  reloadPerShot: true,                // every shot starts from a fresh load
+},
+```
+
+- **`time`** takes a `Date`, an ISO string or epoch milliseconds. Only the clock stands still: timers
+  and animation frames keep running, so the app still boots and debounces fire.
+- **`timezone`** is an IANA name. Without it, dates render in the time zone of the machine that runs
+  the capture.
+- **`network: 'local-only'`** blocks every http(s) and ws(s) request to a host other than loopback
+  (`localhost`, `127.x.x.x`, `[::1]`) and the target's own host. That covers fetches, images, fonts,
+  stylesheets, scripts and WebSockets, and service workers are blocked outright in url mode, because
+  their requests bypass the kit's routes. `{ allow: ['https://fonts.gstatic.com/'] }` lets URLs that
+  start with one of the prefixes through as well. `data:`, `blob:` and `file:` URLs never leave the
+  machine and are not touched. Not covered: WebRTC (STUN and TURN) and WebTransport, and DNS lookups
+  the browser makes on its own for `dns-prefetch` hints (they fetch no content).
+- **`userAgent`** sets both `navigator.userAgent` and the request header, for apps that pick a layout
+  from it.
+- **`localStorage`** entries are written in the top frame before the app's own scripts run, on every
+  page load, so the app always starts from them. `{lang}` in a value becomes the language. This
+  replaces seeding in `setup` followed by a reload.
+- **`pointer`** moves the pointer before every shot, after `nav`: `'parked'` is the bottom right
+  corner of the viewport, or give `{ x, y }` in CSS pixels if something sits there.
+- **`reloadPerShot`** reloads the page before every shot's `nav`, so shots do not depend on each
+  other. Leave it off when a shot builds on the one before it.
+- **`random`** (a seed, not in the example) makes `Math.random()` return the same sequence on every
+  load. It is opt in for a reason: an app that builds ids from `Math.random()` can then hand out an
+  id it already used, after a reload or across tabs. `crypto.getRandomValues()` and
+  `crypto.randomUUID()` are not touched.
+
+In url mode all of it is set on the browser context before the first page load, so nothing needs a
+reload. `freeze` runs before `setup`, which stays the escape hatch for anything it does not cover.
+`freeze` is not accepted in tty mode, where the kit already pins the terminal's environment (see
+[Terminal determinism](/showcase-kit/guides/terminal-determinism/)). For what `freeze` can and cannot
+do in an app you attach to, see [Electron](/showcase-kit/guides/electron/#freeze-in-cdp-mode).
 
 ## When a shot fails
 

@@ -119,7 +119,7 @@ export default defineConfig({
 | --- | --- |
 | [Getting started](https://noctcore.github.io/showcase-kit/getting-started/) | Prerequisites, install, `init`, your first images, where the files land |
 | [Gallery](https://noctcore.github.io/showcase-kit/gallery/) | Real outputs the kit produced from a fixture app |
-| [Web apps](https://noctcore.github.io/showcase-kit/guides/web-apps/) | url mode: start commands, `ready`, shots and `nav`, languages, deterministic captures |
+| [Web apps](https://noctcore.github.io/showcase-kit/guides/web-apps/) | url mode: start commands, `ready`, shots and `nav`, languages, deterministic captures, `freeze` |
 | [Electron](https://noctcore.github.io/showcase-kit/guides/electron/) | cdp mode: attaching to a running Electron app |
 | [Tauri](https://noctcore.github.io/showcase-kit/guides/tauri/) | The web build on any OS, or WebView2 over CDP on Windows |
 | [Terminal apps](https://noctcore.github.io/showcase-kit/guides/terminal-apps/) | tty mode: TUIs and CLIs in a pseudo terminal |
