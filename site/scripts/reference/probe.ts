@@ -32,9 +32,9 @@ export async function loadLibrary(): Promise<Library> {
   return library;
 }
 
-export type FixtureName = 'url' | 'cdp' | 'tty';
+export type FixtureName = 'url' | 'cdp' | 'tty' | 'image';
 
-export const FIXTURE_MODE: Record<FixtureName, ConfigMode> = { url: 'web', cdp: 'web', tty: 'tty' };
+export const FIXTURE_MODE: Record<FixtureName, ConfigMode> = { url: 'web', cdp: 'web', tty: 'tty', image: 'image' };
 
 /**
  * The smallest valid config of each kind: the required keys, plus the required
@@ -48,6 +48,14 @@ export function fixture(name: FixtureName): Record<string, unknown> {
     return { name: 'Demo App', target: { mode: 'url', url: 'http://localhost:5173' }, shots, outputs: { portfolio } };
   }
   if (name === 'cdp') return { name: 'Demo App', target: { mode: 'cdp' }, shots, outputs: { portfolio } };
+  if (name === 'image') {
+    return {
+      name: 'Demo App',
+      target: { mode: 'image', dir: 'shots' },
+      shots: [{ id: 'home', src: 'home.png' }],
+      outputs: { portfolio },
+    };
+  }
   return {
     name: 'Demo App',
     target: { mode: 'tty', command: 'demo' },
@@ -58,7 +66,7 @@ export function fixture(name: FixtureName): Record<string, unknown> {
 }
 
 /** The fixture that stands for a mode outside the target section. */
-export const MODE_FIXTURE: Record<ConfigMode, FixtureName> = { web: 'url', tty: 'tty' };
+export const MODE_FIXTURE: Record<ConfigMode, FixtureName> = { web: 'url', tty: 'tty', image: 'image' };
 
 /** `clips[].steps` -> `[['clips', 0], ['steps']]`: where a key lives in a config object. */
 export type Segment = [key: string, index?: number];

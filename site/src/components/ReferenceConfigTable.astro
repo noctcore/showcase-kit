@@ -17,9 +17,14 @@ interface Props {
 const table = configTable(Astro.props.id);
 const showModes = table.modes.length > 1;
 
-/** The label under a key that works in one mode only. */
+/** The label under a key that works in some of the modes only. */
 function modeLabel(modes: ConfigMode[]): string {
-  return modes[0] === 'web' ? 'web only' : 'tty only';
+  return `${modes.join(' and ')} only`;
+}
+
+function modeVariant(modes: ConfigMode[]): 'note' | 'tip' | 'caution' {
+  if (modes.length > 1) return 'caution';
+  return modes[0] === 'web' ? 'note' : modes[0] === 'tty' ? 'tip' : 'caution';
 }
 
 /** A long literal split after each `/` and `,`, the places a line may break. */
@@ -58,9 +63,9 @@ function typeText(row: ConfigRow): string {
               <tr>
                 <td class="reference-key" data-label="Key">
                   <code>{row.key}</code>
-                  {showModes && row.modes.length === 1 && (
+                  {showModes && row.modes.length < table.modes.length && (
                     <span class="reference-mode">
-                      <Badge text={modeLabel(row.modes)} variant={row.modes[0] === 'web' ? 'note' : 'tip'} />
+                      <Badge text={modeLabel(row.modes)} variant={modeVariant(row.modes)} />
                     </span>
                   )}
                 </td>

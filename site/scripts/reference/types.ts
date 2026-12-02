@@ -4,8 +4,8 @@
  * them. Nothing in these files is typed by hand.
  */
 
-/** The two families of config: web (url and cdp targets) and tty. */
-export type ConfigMode = 'web' | 'tty';
+/** The three families of config: web (url and cdp targets), tty and image. */
+export type ConfigMode = 'web' | 'tty' | 'image';
 
 /** A default as the source states it: a literal value (checked against resolveConfig) or prose. */
 export type ConfigDefault = { kind: 'literal'; text: string } | { kind: 'prose'; text: string };

@@ -67,6 +67,7 @@ export default defineConfig({
             { label: 'Terminal apps', link: '/guides/terminal-apps/' },
             { label: 'Terminal determinism', link: '/guides/terminal-determinism/' },
             { label: 'Clips', link: '/guides/clips/' },
+            { label: 'Native apps', link: '/guides/native-apps/' },
           ],
         },
         {
