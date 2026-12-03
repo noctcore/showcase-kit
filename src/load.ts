@@ -15,7 +15,9 @@ const PLAYWRIGHT_ISSUE = 'https://github.com/microsoft/playwright/issues/43629';
 const FRAME_STATE_MS = 1_000;
 
 /**
- * Run a navigation that waits for `load` (`goto`, `reload`, `waitForLoadState`). When it times out after the page
+ * Run a navigation (`goto`, `reload`, `waitForLoadState`). With `target.waitUntil` at `domcontentloaded` or `commit` the
+ * page's `load` is not waited for, so the hang below does not stall it (a frame that never finishes only delays `load`).
+ * When a wait for `load` or the document times out after the page
  * opened a popup while a cross-site frame was still loading, throw a `ShowcaseError` that says so (naming the Chromium
  * hang when the kit launched the headless shell), with the timeout as its `cause`; any other error is rethrown as it is.
  */
@@ -90,11 +92,12 @@ function loadHangMessage(config: ResolvedWebConfig, timeoutMs: number, popup: st
   const defaultShell = config.target.mode === 'url' && channel === undefined && executablePath === undefined && headless !== false;
   const what = `The page never fired load within ${String(timeoutMs)}ms: it opened a popup (${popup}) while the cross-site frame ${frame} was still loading.`;
   const slow = 'If the frame is only slow, raise timeouts.readyMs (or timeouts.shotMs for a shot).';
-  if (!defaultShell) return `${what} Keep the page from opening the popup during captures. ${slow}`;
+  const wait = config.target.waitUntil === 'load' ? "Or set target.waitUntil: 'domcontentloaded' so the kit does not wait for load." : '';
+  if (!defaultShell) return `${what} Keep the page from opening the popup during captures. ${wait ? `${wait} ` : ''}${slow}`;
   return (
     `${what} Chromium's headless shell can keep such a frame from ever finishing while automation is attached ` +
     `(${CHROMIUM_ISSUE}, ${PLAYWRIGHT_ISSUE}). Launch full Chromium instead of the headless shell with ` +
     `browser: { channel: 'chromium' }, which \`npx playwright install chromium\` also installs, or keep the ` +
-    `page from opening the popup during captures. ${slow}`
+    `page from opening the popup during captures. ${wait ? `${wait} ` : ''}${slow}`
   );
 }

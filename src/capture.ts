@@ -178,7 +178,7 @@ async function captureUrl(
         // Before the first request, so the kit intercepts the page, its frames and workers from the start.
         if (held) await held.hold(await targetIdOf(page));
         const { readyMs } = config.timeouts;
-        await waitForLoad(page, config, readyMs, () => page.goto(target.url, { waitUntil: 'load', timeout: readyMs }));
+        await waitForLoad(page, config, readyMs, () => page.goto(target.url, { waitUntil: config.target.waitUntil, timeout: readyMs }));
         await runSetup(config, page, context, lang);
         const session: Session = {
           config,
@@ -248,7 +248,7 @@ async function captureCdp(
           undoStorage = await freezeStorage(page, freeze, lang);
           if (needsReload(freeze, index === 0)) {
             const { readyMs } = config.timeouts;
-            await waitForLoad(page, config, readyMs, () => page.reload({ waitUntil: 'load', timeout: readyMs }));
+            await waitForLoad(page, config, readyMs, () => page.reload({ waitUntil: config.target.waitUntil, timeout: readyMs }));
           }
         }
         await runSetup(config, page, context, lang);
@@ -343,7 +343,7 @@ async function runSetup(config: ResolvedWebConfig, page: Page, context: BrowserC
   if (!config.setup) return;
   await config.setup({ page, context, lang, mode: config.target.mode, config });
   // Setup often reloads (to apply a language or seeded state); wait for the app again.
-  await page.waitForLoadState('load');
+  await page.waitForLoadState(config.target.waitUntil === 'load' ? 'load' : 'domcontentloaded');
   await waitReady(config, page);
 }
 
@@ -361,7 +361,7 @@ async function shootAll(
     let style: ElementHandle | undefined;
     try {
       const { shotMs } = config.timeouts;
-      if (await waitForLoad(page, config, shotMs, () => reloadForShot(page, config.freeze, shotMs))) await waitReady(config, page);
+      if (await waitForLoad(page, config, shotMs, () => reloadForShot(page, config.freeze, config.target.waitUntil, shotMs))) await waitReady(config, page);
       await navigate(session, page, shot);
       await parkPointer(page, config.freeze);
       style = await settle(config, page, shot);
@@ -416,7 +416,7 @@ async function navigate(session: Session, page: Page, shot: ResolvedWebShot): Pr
     click = nav.click;
   }
   if (goto !== undefined) {
-    await waitForLoad(page, config, timeout, () => page.goto(session.resolveNav(goto), { waitUntil: 'load', timeout }));
+    await waitForLoad(page, config, timeout, () => page.goto(session.resolveNav(goto), { waitUntil: config.target.waitUntil, timeout }));
     await waitReady(config, page);
   } else if (click !== undefined) {
     await page.locator(click).first().click({ timeout });

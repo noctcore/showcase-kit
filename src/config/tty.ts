@@ -33,6 +33,7 @@ export const WEB_TARGET_KEYS: Readonly<Record<string, string>> = {
   url: 'not used in tty mode (the kit runs target.command in a terminal)',
   start: 'not used in tty mode (target.command starts the app)',
   reuseExisting: 'not used in tty mode',
+  waitUntil: 'not used in tty mode',
   cdpUrl: 'not used in tty mode',
   pageMatch: 'not used in tty mode',
 };

@@ -450,3 +450,34 @@ describe('freeze', () => {
     ]);
   });
 });
+
+describe('target.waitUntil', () => {
+  const cdp = { name: 'Demo', target: { mode: 'cdp' }, shots: [{ id: 'home' }] };
+
+  it('defaults to load in url and cdp mode', () => {
+    expect(resolveConfig(minimal, '/work/app').target).toMatchObject({ waitUntil: 'load' });
+    expect(resolveConfig(cdp, '/work/app').target).toMatchObject({ waitUntil: 'load' });
+  });
+
+  it('takes load, domcontentloaded and commit in url and cdp mode', () => {
+    for (const waitUntil of ['load', 'domcontentloaded', 'commit']) {
+      expect(resolveConfig({ ...minimal, target: { ...minimal.target, waitUntil } }, '/work/app').target).toMatchObject({ waitUntil });
+      expect(resolveConfig({ ...cdp, target: { mode: 'cdp', waitUntil } }, '/work/app').target).toMatchObject({ waitUntil });
+    }
+  });
+
+  it('refuses another value with the options', () => {
+    expect(issuesOf({ ...minimal, target: { ...minimal.target, waitUntil: 'networkidle' } })).toEqual([
+      'target.waitUntil: must be one of "load", "domcontentloaded", "commit", got "networkidle"',
+    ]);
+  });
+
+  it('is a wrong-mode error in tty and image mode', () => {
+    expect(issuesOf({ name: 'Demo', target: { mode: 'tty', command: 'demo', waitUntil: 'commit' }, shots: [{ id: 'home' }] })).toEqual([
+      'target.waitUntil: not used in tty mode',
+    ]);
+    expect(
+      issuesOf({ name: 'Demo', target: { mode: 'image', dir: 'shots', waitUntil: 'commit' }, shots: [{ id: 'home', src: 'a.png' }] }),
+    ).toEqual(['target.waitUntil: not used in image mode (target.run makes the images)']);
+  });
+});

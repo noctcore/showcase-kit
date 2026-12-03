@@ -53,6 +53,15 @@ target: {
 },
 ```
 
+**`waitUntil`** (url and cdp mode) is what a page load waits for: `'load'` (the default),
+`'domcontentloaded'` or `'commit'`. It applies to the first load, to the reload `freeze` makes in cdp
+mode, to `freeze.reloadPerShot` and to every shot's `nav` `goto`. The `ready` selector and a shot's
+`waitFor` run after it as before, and the best-effort network idle wait too, so with `'commit'`
+(which returns as soon as the response arrives) set `ready` to something the page renders. After
+`setup` the kit waits for `load`, or for `domcontentloaded` with either of the other two. Set it for a
+page whose `load` is late or never fires, see [Known limits](#known-limits). It is a url and cdp
+option: in tty and image mode it is an error.
+
 `start` runs through the shell, so `pnpm`, `bun` and `npm` work on Windows too (they are `.cmd`
 shims there), and it runs in its own process tree. When the run ends, fails, or you press Ctrl+C, the
 kit kills that whole tree by PID (`taskkill /T` on Windows, the process group on macOS and Linux), so no
@@ -308,6 +317,12 @@ the kit cannot read. What to do:
   query flag or `localStorage` key.
 - If the frame is only slow, raise `timeouts.readyMs` (or `timeouts.shotMs` for a shot's own
   navigation).
+- Or stop waiting for `load`: `target: { waitUntil: 'domcontentloaded' }` goes on once the document is
+  parsed, so a frame that never finishes no longer stalls the capture (the page's own scripts have
+  run by then; images and frames may not be in yet, so give `ready` or a shot's `waitFor` something
+  that shows the view is drawn). The same option helps any page whose `load` is late or never fires,
+  for example a held third-party frame or a long-polling widget. With `domcontentloaded` or `commit`
+  the kit does not wait for `load`, so it does not hit this hang and its message does not appear.
 
 ## Related
 

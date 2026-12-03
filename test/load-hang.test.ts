@@ -2,7 +2,7 @@ import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { capture } from '../src/capture.js';
-import type { ShowcaseConfig } from '../src/config/types.js';
+import type { ShowcaseConfig, WebConfig } from '../src/config/types.js';
 import { ShowcaseError } from '../src/errors.js';
 import { siteOf } from '../src/load.js';
 import { fixtureConfig, tempDir } from './helpers.js';
@@ -91,6 +91,8 @@ describe('a page that never fires load', () => {
     // The kit launched the default headless shell, so it names the build that does not hang.
     expect(message).toContain("browser: { channel: 'chromium' }");
     expect(message).toContain('timeouts.readyMs');
+    // The workaround that skips the wait for load.
+    expect(message).toContain("target.waitUntil: 'domcontentloaded'");
   });
 
   it('describes what it saw without blaming the headless shell when the config picked another build', async () => {
@@ -114,6 +116,54 @@ describe('a page that never fires load', () => {
     const error = await capture(config(server.url)).catch((caught: unknown) => caught);
     expect(error).not.toBeInstanceOf(ShowcaseError);
     expect((error as Error).name).toBe('TimeoutError');
+  });
+});
+
+describe('target.waitUntil on a page that never fires load', () => {
+  let server: HangServer;
+  beforeAll(async () => {
+    server = await serveHang();
+  });
+  afterAll(async () => {
+    await server.close();
+  });
+
+  // `?slow` adds a same-origin image that never finishes, so `load` never fires while the document is parsed.
+  function config(waitUntil: 'load' | 'domcontentloaded' | 'commit' | undefined, extra: Partial<WebConfig> = {}) {
+    return fixtureConfig(tempDir(), {
+      target: { mode: 'url', url: `${server.url}?done&slow`, ...(waitUntil === undefined ? {} : { waitUntil }) },
+      ready: undefined,
+      timeouts: { readyMs: 2_000, shotMs: 2_000 },
+      shots: [{ id: 'page' }],
+      ...extra,
+    });
+  }
+
+  it('times out with the default load wait', async () => {
+    const error = await capture(config(undefined)).catch((caught: unknown) => caught);
+    expect((error as Error).name).toBe('TimeoutError');
+  });
+
+  it('times out with waitUntil: load', async () => {
+    const error = await capture(config('load')).catch((caught: unknown) => caught);
+    expect((error as Error).name).toBe('TimeoutError');
+  });
+
+  it.each(['domcontentloaded', 'commit'] as const)('captures with waitUntil: %s', async waitUntil => {
+    // networkIdleMs 0: the held image keeps the network busy, and that wait is a separate, bounded one.
+    const { files } = await capture(config(waitUntil, { timeouts: { readyMs: 2_000, shotMs: 2_000, networkIdleMs: 0 } }));
+    expect(files).toHaveLength(1);
+  });
+
+  it('applies to a shot goto and to reloadPerShot', async () => {
+    const result = await capture(
+      config('domcontentloaded', {
+        timeouts: { readyMs: 2_000, shotMs: 2_000, networkIdleMs: 0 },
+        freeze: { reloadPerShot: true },
+        shots: [{ id: 'a' }, { id: 'b', nav: { goto: '/?done&slow&b' } }],
+      }),
+    );
+    expect(result.files.map(file => file.id)).toEqual(['a', 'b']);
   });
 });
 

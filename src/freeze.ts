@@ -147,9 +147,14 @@ export function needsReload(freeze: ResolvedFreeze, firstLang: boolean): boolean
 }
 
 /** Before a shot: reload when asked to. Called before the shot's own navigation. */
-export async function reloadForShot(page: Page, freeze: ResolvedFreeze | undefined, timeout: number): Promise<boolean> {
+export async function reloadForShot(
+  page: Page,
+  freeze: ResolvedFreeze | undefined,
+  waitUntil: 'load' | 'domcontentloaded' | 'commit',
+  timeout: number,
+): Promise<boolean> {
   if (!freeze?.reloadPerShot) return false;
-  await page.reload({ waitUntil: 'load', timeout });
+  await page.reload({ waitUntil, timeout });
   return true;
 }
 
