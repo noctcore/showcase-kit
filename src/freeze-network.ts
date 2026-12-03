@@ -8,10 +8,13 @@ import { ShowcaseError } from './errors.js';
 // answers a request itself, so nothing that is allowed changes.
 //
 // Covered: the pages the kit holds (every page in url mode, held before its first navigation; the captured page in cdp
-// mode), whose own `Fetch` also sees the requests of their frames (cross-origin ones too) and of their dedicated and
-// nested workers, and every shared worker that starts while the kit is attached (held on its first line). Popups of a
-// held page are held too, but Chromium can let a popup's first requests go before the kit's session is in place, so
-// they are not guaranteed. In cdp mode, windows, frames and shared workers that were already running are left alone.
+// mode), whose own `Fetch` also sees the requests of their in-process frames (cross-origin ones too, in the headless
+// shell) and of their dedicated and nested workers; their out-of-process frames (a cross-site frame under site
+// isolation, as in full Chromium, Chrome, Edge and Electron), which have targets of their own and are held the same way
+// from the page's auto-attach; and every shared worker that starts while the kit is attached (held on its first line).
+// Popups of a held page are held too, but Chromium can let a popup's first requests go before the kit's session is in
+// place, so they are not guaranteed. In cdp mode, the app's other windows and shared workers that were already running
+// are left alone.
 // WebSockets never pass through `Fetch`: Playwright's `routeWebSocket` and a `WebSocketStream` guard block the page's;
 // workers' are not blocked.
 //
@@ -58,6 +61,12 @@ export function isBlocked(url: string, allow: readonly string[], localHosts: rea
     return request.pathname === path || request.pathname.startsWith(path.endsWith('/') ? path : `${path}/`);
   });
 }
+
+/**
+ * What a held page or frame auto-attaches to: its out-of-process frames, paused until the kit holds them, over the
+ * kit's flattened connection.
+ */
+const FRAMES = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'iframe' }] };
 
 /** How long the kit waits on any one DevTools command. */
 const COMMAND_MS = 10_000;
@@ -179,11 +188,16 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     return devtools.send(method, params, sessionId);
   };
 
-  /** Intercept a target's requests, then let it run if it waits. */
-  const intercept = async (sessionId: string, resume: boolean): Promise<void> => {
+  /**
+   * Intercept a target's requests, then let it run if it waits. A page or frame also attaches the kit to its
+   * out-of-process frames (a cross-site iframe under site isolation, as in full Chromium, Chrome and Edge), which have
+   * targets of their own that its `Fetch` does not see.
+   */
+  const intercept = async (sessionId: string, resume: boolean, frames: boolean): Promise<void> => {
     sessions.add(sessionId);
     try {
       await send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] }, sessionId);
+      if (frames) await send('Target.setAutoAttach', FRAMES, sessionId);
     } finally {
       if (resume) await send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
     }
@@ -210,6 +224,12 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     if (message.method !== 'Target.attachedToTarget') return;
     const { sessionId, waitingForDebugger, targetInfo } = params as unknown as Attached;
     const { targetId, type, openerId } = targetInfo;
+    if (message.sessionId !== undefined) {
+      // An out-of-process frame of a held page or frame, from its own auto-attach: part of what is held, including a
+      // frame that was already running when the kit attached to its page.
+      track(intercept(sessionId, waitingForDebugger, true));
+      return;
+    }
     if (attaching.has(targetId)) {
       // The kit's own attach in `hold`, which owns the session.
       return;
@@ -218,9 +238,9 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
       // Already running when the kit attached: left alone.
       track(release(sessionId, false));
     } else if (type === 'shared_worker') {
-      track(intercept(sessionId, true));
+      track(intercept(sessionId, true, false));
     } else if (scope.everyPage || (openerId !== undefined && held.has(openerId))) {
-      held.set(targetId, track(intercept(sessionId, true)));
+      held.set(targetId, track(intercept(sessionId, true, true)));
     } else {
       track(release(sessionId, true));
     }
@@ -269,7 +289,7 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
       try {
         const { sessionId } = (await send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId?: unknown };
         if (typeof sessionId !== 'string') throw new Error(`No session for page ${targetId}.`);
-        await intercept(sessionId, false);
+        await intercept(sessionId, false, true);
       } finally {
         attaching.delete(targetId);
       }
