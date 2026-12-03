@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { ShowcaseError } from './errors.js';
+import { log } from './log.js';
 
 // `freeze.network` below Playwright's routes. The routes see only the first request of a redirect chain and nothing a
 // shared worker sends, so the kit also opens a DevTools connection of its own and holds each target it covers with
@@ -18,6 +19,10 @@ import { ShowcaseError } from './errors.js';
 // held.
 // WebSockets never pass through `Fetch`: Playwright's `routeWebSocket` and a `WebSocketStream` guard block the page's;
 // workers' are not blocked.
+//
+// A target the kit could not hold (its `Fetch.enable` or frame auto-attach failed, for example on the command timeout)
+// is still resumed, so the app does not hang, but it then runs with the network open. The kit warns at once, naming
+// it, and the capture takes no shot after that: `check` fails every later shot, so no image the leak may show is kept.
 //
 // The kit attaches with flattened sessions, which Playwright's `CDPSession` cannot address, so it speaks the protocol
 // over its own WebSocket. Closing that socket, or the kit dying, detaches every session it opened.
@@ -71,6 +76,10 @@ const FRAMES = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, 
 
 /** How long the kit waits on any one DevTools command. */
 const COMMAND_MS = 10_000;
+
+/** How often, and how far apart, the kit asks for the URL of a target it could not hold, to name it. */
+const URL_ATTEMPTS = 20;
+const URL_WAIT_MS = 100;
 
 /** A DevTools message: a reply to a command, or an event from the browser or one of the kit's sessions. */
 interface Message {
@@ -134,7 +143,7 @@ class DevTools {
 interface Attached {
   sessionId: string;
   waitingForDebugger: boolean;
-  targetInfo: { targetId: string; type: string; openerId?: string };
+  targetInfo: { targetId: string; type: string; url?: string; openerId?: string };
 }
 
 /** What `freezeNetwork` holds to `freeze.network`. */
@@ -161,6 +170,11 @@ export interface NetworkScope {
 export interface NetworkFreeze {
   /** Hold a page (by target id) to `freeze.network`, and resolve once its requests are intercepted. */
   hold(targetId: string): Promise<void>;
+  /**
+   * Throw when a page, popup, frame or shared worker the kit should have held could not be held and so ran with the
+   * network open. The capture calls it around every shot.
+   */
+  check(): void;
   /** Detach every session the kit opened and close its connection. */
   undo(): Promise<void>;
 }
@@ -180,6 +194,8 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
   const parents = new Set<string>();
   /** Set once `undo` starts: a frame that attaches from then on is let go instead of held. */
   let closing = false;
+  /** Targets the kit could not hold, each as `<kind> <url> (<reason>)`. */
+  const unheld: string[] = [];
   const work = new Set<Promise<void>>();
   const track = (job: Promise<void>): Promise<void> => {
     const done = job.catch(() => {}).finally(() => work.delete(done));
@@ -210,6 +226,40 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
       if (resume) await send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
     }
   };
+  /**
+   * After a target could not be held: the URL it runs, or `undefined` when it is gone anyway (closed, or a frame that
+   * navigated away), so nothing ran unheld. A frame or popup attaches before its first navigation, so the kit asks for
+   * a while until the URL is known; a target the browser does not answer for counts as running, named by its id.
+   */
+  const runningUrl = async (sessionId: string, targetId: string): Promise<string | undefined> => {
+    let url = '';
+    for (let attempt = 0; attempt < URL_ATTEMPTS && (url === '' || url === 'about:blank'); attempt++) {
+      if (attempt > 0) await new Promise(resolve => setTimeout(resolve, URL_WAIT_MS));
+      if (!sessions.has(sessionId)) return undefined;
+      try {
+        const { targetInfo } = (await send('Target.getTargetInfo', { targetId })) as { targetInfo?: { url?: string } };
+        url = targetInfo?.url ?? '';
+      } catch (error) {
+        if (!/got no reply|connection (closed|is not open)/.test((error as Error).message)) return undefined;
+        break;
+      }
+    }
+    return url === '' ? `(target ${targetId})` : url;
+  };
+  /** Hold an attached target, and report it when that fails while the target still runs. */
+  const holdAttached = (sessionId: string, resume: boolean, frames: boolean, info: Attached['targetInfo']): Promise<void> => {
+    const job = intercept(sessionId, resume, frames);
+    job.catch(async (error: unknown) => {
+      if (closing) return;
+      const url = await runningUrl(sessionId, info.targetId);
+      if (url === undefined || closing) return;
+      const kind = info.type === 'iframe' ? 'frame' : info.type === 'shared_worker' ? 'shared worker' : info.openerId === undefined ? 'page' : 'popup';
+      const entry = `${kind} ${url} (${(error as Error).message})`;
+      unheld.push(entry);
+      log.warn(`  freeze.network could not hold the ${entry}; it runs with the network open, so no shot is taken from now on.`);
+    });
+    return job;
+  };
   /** A target the kit does not hold: let it run and drop the session. */
   const release = async (sessionId: string, resume: boolean): Promise<void> => {
     if (resume) await send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
@@ -237,7 +287,7 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     if (message.sessionId !== undefined) {
       // An out-of-process frame of a held page or frame, from its own auto-attach: part of what is held, including a
       // frame that was already running when the kit attached to its page. While the kit lets go, it only resumes it.
-      track(closing ? release(sessionId, waitingForDebugger) : intercept(sessionId, waitingForDebugger, true));
+      track(closing ? release(sessionId, waitingForDebugger) : holdAttached(sessionId, waitingForDebugger, true, targetInfo));
       return;
     }
     if (attaching.has(targetId)) {
@@ -248,9 +298,9 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
       // Already running when the kit attached: left alone.
       track(release(sessionId, false));
     } else if (type === 'shared_worker') {
-      track(intercept(sessionId, true, false));
+      track(holdAttached(sessionId, true, false, targetInfo));
     } else if (scope.everyPage || (openerId !== undefined && held.has(openerId))) {
-      held.set(targetId, track(intercept(sessionId, true, true)));
+      held.set(targetId, track(holdAttached(sessionId, true, true, targetInfo)));
     } else {
       track(release(sessionId, true));
     }
@@ -298,20 +348,33 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     devtools?.close();
   };
   const hold = async (targetId: string): Promise<void> => {
-    const existing = held.get(targetId);
-    if (existing) return existing;
-    attaching.add(targetId);
-    const job = (async () => {
-      try {
-        const { sessionId } = (await send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId?: unknown };
-        if (typeof sessionId !== 'string') throw new Error(`No session for page ${targetId}.`);
-        await intercept(sessionId, false, true);
-      } finally {
-        attaching.delete(targetId);
-      }
-    })();
-    held.set(targetId, track(job));
-    return withTimeout(job, `The kit could not hold page ${targetId} to freeze.network.`);
+    let job = held.get(targetId);
+    if (!job) {
+      attaching.add(targetId);
+      job = (async () => {
+        try {
+          const { sessionId } = (await send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId?: unknown };
+          if (typeof sessionId !== 'string') throw new Error(`No session for page ${targetId}.`);
+          await intercept(sessionId, false, true);
+        } finally {
+          attaching.delete(targetId);
+        }
+      })();
+      held.set(targetId, track(job));
+    }
+    try {
+      await withTimeout(job, 'no reply in time');
+    } catch (error) {
+      throw new ShowcaseError(
+        `freeze.network could not hold page ${targetId} (${(error as Error).message}). The capture did not run with the network open.`,
+      );
+    }
+  };
+  const check = (): void => {
+    if (unheld.length === 0) return;
+    throw new ShowcaseError(
+      `freeze.network could not hold the ${unheld.join('; the ')}, so it ran with the network open; no shot is taken after that. Run the capture again.`,
+    );
   };
   try {
     await send('Target.setAutoAttach', {
@@ -324,7 +387,7 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     await undo();
     throw error;
   }
-  return { hold, undo };
+  return { hold, check, undo };
 }
 
 /** `promise`, or a rejection with `message` after the command timeout. */

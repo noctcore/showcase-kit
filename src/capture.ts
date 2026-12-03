@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, relative } from 'node:path';
 import type { Browser, BrowserContext, ElementHandle, Page } from 'playwright';
 import sharp from 'sharp';
@@ -100,6 +100,24 @@ async function cdpViewportShot(page: Page, path: string, config: ResolvedWebConf
 
 /** How long `settle` waits for `document.fonts.ready` when the kit does not wait for `load`: see `cdpScreenshot`. */
 const FONTS_READY_MS = 3_000;
+
+/**
+ * `shoot`, refused when `freeze.network` could not hold a target: no shot is taken once something ran with the network
+ * open, and an image taken while it happened is removed.
+ */
+function heldShot(held: NetworkFreeze | undefined, shoot: Session['screenshot']): Session['screenshot'] {
+  if (!held) return shoot;
+  return async (page, path) => {
+    held.check();
+    await shoot(page, path);
+    try {
+      held.check();
+    } catch (error) {
+      await rm(path, { force: true });
+      throw error;
+    }
+  };
+}
 
 /** Capture raw screenshots of every selected shot in every selected language. */
 export async function capture(config: ResolvedConfig, options: CaptureOptions = {}): Promise<CaptureResult> {
@@ -212,7 +230,7 @@ async function captureUrl(
         const session: Session = {
           config,
           resolveNav: goto => navUrl(goto, target.url),
-          screenshot: config.target.waitUntil === 'load' ? playwrightScreenshot : cdpScreenshot(config),
+          screenshot: heldShot(held, config.target.waitUntil === 'load' ? playwrightScreenshot : cdpScreenshot(config)),
         };
         await shootAll(session, page, shots, lang, files, failures);
       } finally {
@@ -256,14 +274,16 @@ async function captureCdp(
     let undoScope = nothing;
     let undoStorage = nothing;
     let undoNetwork = nothing;
+    let held: NetworkFreeze | undefined;
     try {
       if (freeze?.network !== undefined) {
         // The captured page and what it starts from now on: redirect hops, frames and workers pass no page route.
         const { targetInfo } = await cdp.send('Target.getTargetInfo');
         const endpoint = await devToolsEndpoint(target.cdpUrl ?? '');
-        const held = await freezeNetwork({ endpoint, network: freeze.network, localHosts: hostOf(page.url()), everyPage: false, mark: null, port: null });
-        undoNetwork = () => held.undo();
-        await held.hold(targetInfo.targetId);
+        const network = await freezeNetwork({ endpoint, network: freeze.network, localHosts: hostOf(page.url()), everyPage: false, mark: null, port: null });
+        held = network;
+        undoNetwork = () => network.undo();
+        await network.hold(targetInfo.targetId);
       }
       if (freeze) {
         // On the captured page only, not the app's other windows. The page is already running, so it reloads
@@ -287,11 +307,11 @@ async function captureCdp(
           resolveNav: goto => new URL(goto, page.url()).href,
           // Playwright sizes screenshots of a connected page by its own idea of the device scale factor,
           // which ignores the override above; Chromium's own capture honours it.
-          screenshot: async (target, path) => {
+          screenshot: heldShot(held, async (target, path) => {
             await freezeAnimations(target);
             const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
             await writeFile(path, Buffer.from(data, 'base64'));
-          },
+          }),
         };
         await shootAll(session, page, shots, lang, files, failures);
       }
@@ -315,13 +335,15 @@ async function captureCdp(
 }
 
 /** How long one step of letting go of an attached app may take before the kit moves on without it. */
-const TEARDOWN_MS = 15_000;
+export const TEARDOWN_MS = 15_000;
 
 /**
  * One step of letting go of an attached app. A step that fails is ignored (the page may be gone); a step that does not
- * finish within `TEARDOWN_MS` is named in a warning and left behind, so it cannot block the capture.
+ * finish within `TEARDOWN_MS` is named in a warning and left behind, so it cannot block the capture. The step keeps
+ * running in the meantime: until its own DevTools commands answer or give up (10 s each), what it was undoing stays in
+ * place, so the warning says the app may stay held for a few more seconds.
  */
-async function teardown(step: string, run: () => Promise<unknown>): Promise<void> {
+export async function teardown(step: string, run: () => Promise<unknown>): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<'late'>(resolve => {
     timer = setTimeout(() => resolve('late'), TEARDOWN_MS);
@@ -329,7 +351,10 @@ async function teardown(step: string, run: () => Promise<unknown>): Promise<void
   const outcome = await Promise.race([run().then(() => 'done', () => 'failed'), late]);
   clearTimeout(timer);
   if (outcome === 'late') {
-    log.warn(`  ${step} did not finish within ${String(TEARDOWN_MS / 1000)} s while letting go of the app; moving on without it.`);
+    log.warn(
+      `  ${step} did not finish within ${String(TEARDOWN_MS / 1000)} s while letting go of the app; moving on without it. ` +
+        'The app may stay held for a few more seconds while that step finishes.',
+    );
   }
 }
 
