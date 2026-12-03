@@ -60,7 +60,12 @@ async function fontsFor(page: Page, text: string): Promise<{ familyName: string;
   if (!result.objectId) throw new Error(`no element holds "${text}"`);
   const { nodeId } = await cdp.send('DOM.requestNode', { objectId: result.objectId });
   const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
-  return fonts.map(({ familyName, isCustomFont }) => ({ familyName, isCustomFont }));
+  // Older Chromium builds (the Playwright floor) name the font backend after the family, as in
+  // "Manrope ExtraLight (Fontations)"; the family is what this test checks.
+  return fonts.map(({ familyName, isCustomFont }) => ({
+    familyName: familyName.replace(/ \(Fontations\)$/, ''),
+    isCustomFont,
+  }));
 }
 
 const IMAGE = { width: 480, height: 300 };
