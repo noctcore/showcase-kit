@@ -185,8 +185,8 @@ no config that set the name by mistake changes behavior, and no existing key has
 | --- | --- |
 | `freeze.sessionStorage` | Seed `sessionStorage` before the page loads, the way `freeze.localStorage` seeds `localStorage`. |
 | `freeze.locale` | Pin the browser locale (`navigator.language`, `Intl` defaults). |
-| `shots[].viewport` | A viewport for one web shot, over the top-level `viewport`. In tty and image mode it stays a wrong-mode error. |
-| `shots[].colorScheme` | A color scheme for one web shot, over the top-level `colorScheme`. In tty and image mode it stays a wrong-mode error. |
+| `shots[].viewport` | A viewport for one web shot, over the top-level `viewport`. Reserved in url and cdp mode only: in tty and image mode it is already a wrong-mode error (`not used in tty mode`), not a reserved-name error, and it keeps that error when the feature lands. |
+| `shots[].colorScheme` | A color scheme for one web shot, over the top-level `colorScheme`. Reserved in url and cdp mode only: in tty and image mode it is already a wrong-mode error (`not used in tty mode`), not a reserved-name error, and it keeps that error when the feature lands. |
 | `shots[].target` | A target for one shot, over the top-level `target`. |
 | `clips` in url and cdp mode | Web clips. They will take the same `clips` shape as tty mode (`id`, `steps`, `fps`, `formats` and the rest), with steps for a page; today `clips` and `outputs.clips` are refused in url and cdp mode. |
 

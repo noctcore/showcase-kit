@@ -364,6 +364,13 @@ JetBrains Mono 2.304 under the SIL Open Font License 1.1; the license ships with
 
 The pseudo terminal is ConPTY. `LANG` has no effect there, so pin the locale inside the app.
 
+ConPTY can hand over a cleared screen and the frame drawn after it in separate reads. An app that clears the
+screen and redraws it on a short timer (every few tens of milliseconds) can therefore show a blank screen at
+about every other look, never stays still for the 100 ms a shot waits for, and is shot at the 1 s settle cap,
+possibly blank. The kit prints a warning when that happens:
+`<lang>/<shot>: the screen did not stay still for 100ms within 1000ms, so the shot may show it mid-change`.
+Redraw in place (move the cursor home and overwrite) instead of clearing first, or stop the timer for captures.
+
 An array `command` whose program is a `.cmd` or `.bat` shim (`pnpm`, `npm`, and most tools installed
 through a Node package manager) cannot be spawned directly, so the kit runs it through `cmd.exe`,
 which cannot pass an argument that contains `"`, `%` or a line break. The kit refuses those with an

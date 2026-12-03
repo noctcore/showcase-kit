@@ -22,6 +22,7 @@ import {
   withBrowserMark,
   reloadForShot,
 } from './freeze.js';
+import { waitForLoad } from './load.js';
 import { log } from './log.js';
 import { isGotoNav, navUrl, outputPath, select } from './paths.js';
 import { answers, startCommand, waitForUrl, type StartedProcess } from './process.js';
@@ -171,7 +172,8 @@ async function captureUrl(
         const page = await context.newPage();
         // Before the first request, so the kit intercepts the page, its frames and workers from the start.
         if (held) await held.hold(await targetIdOf(page));
-        await page.goto(target.url, { waitUntil: 'load', timeout: config.timeouts.readyMs });
+        const { readyMs } = config.timeouts;
+        await waitForLoad(page, config, readyMs, () => page.goto(target.url, { waitUntil: 'load', timeout: readyMs }));
         await runSetup(config, page, context, lang);
         const session: Session = {
           config,
@@ -240,7 +242,8 @@ async function captureCdp(
           await undoStorage();
           undoStorage = await freezeStorage(page, freeze, lang);
           if (needsReload(freeze, index === 0)) {
-            await page.reload({ waitUntil: 'load', timeout: config.timeouts.readyMs });
+            const { readyMs } = config.timeouts;
+            await waitForLoad(page, config, readyMs, () => page.reload({ waitUntil: 'load', timeout: readyMs }));
           }
         }
         await runSetup(config, page, context, lang);
@@ -333,7 +336,8 @@ async function shootAll(
     const path = outputPath(config, config.outputs.raw, lang, shot.id);
     let style: ElementHandle | undefined;
     try {
-      if (await reloadForShot(page, config.freeze, config.timeouts.shotMs)) await waitReady(config, page);
+      const { shotMs } = config.timeouts;
+      if (await waitForLoad(page, config, shotMs, () => reloadForShot(page, config.freeze, shotMs))) await waitReady(config, page);
       await navigate(session, page, shot);
       await parkPointer(page, config.freeze);
       style = await settle(config, page, shot);
@@ -388,7 +392,7 @@ async function navigate(session: Session, page: Page, shot: ResolvedWebShot): Pr
     click = nav.click;
   }
   if (goto !== undefined) {
-    await page.goto(session.resolveNav(goto), { waitUntil: 'load', timeout });
+    await waitForLoad(page, config, timeout, () => page.goto(session.resolveNav(goto), { waitUntil: 'load', timeout }));
     await waitReady(config, page);
   } else if (click !== undefined) {
     await page.locator(click).first().click({ timeout });
