@@ -242,6 +242,15 @@ const STARTED_PATHS = [
 /** What the popup (`?popup`) reaches on the other host when nothing stops it; its worker shares the frame's script. */
 const POPUP_PATHS = ['/direct-popup', '/redirected-popup'];
 
+/**
+ * What reached the other host, apart from the popup. Chromium can let a popup's first requests go before the kit's
+ * session is in place, a documented freeze.network gap (web apps guide, "What `network` does not cover"), so the
+ * popup's requests are not asserted either way: under load the race goes the other way and they get through.
+ */
+function leaked(hits: Map<string, number>, ignore: string[] = []): string[] {
+  return [...hits.keys()].filter(path => !POPUP_PATHS.includes(path) && !ignore.includes(path));
+}
+
 interface FreezeServer {
   url: string;
   /** The same server under a host name that is not loopback, for the page's `?ext=`. */
@@ -504,7 +513,7 @@ describe.each(BUILDS)('freeze, url mode ($build)', ({ browser, popup }) => {
     expect(second).toEqual(first);
     // Only the stored language differs between the two languages.
     expect(new Set(first).size).toBe(2);
-    expect([...server.hits.keys()].filter(path => path !== '/sw.js')).toEqual([]);
+    expect(leaked(server.hits, ['/sw.js'])).toEqual([]);
     // Service workers are blocked outright, so their own requests cannot slip past the routes.
     expect(server.hits.get('/sw.js')).toBeUndefined();
 
@@ -533,7 +542,7 @@ describe.each(BUILDS)('freeze, url mode ($build)', ({ browser, popup }) => {
       }),
     );
     expect(checked).toBe(true);
-    expect([...server.hits.keys()]).toEqual([]);
+    expect(leaked(server.hits)).toEqual([]);
   });
 
   it('parks the pointer and reloads before every shot when asked', async () => {
