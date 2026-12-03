@@ -429,6 +429,8 @@ that the port is free again afterwards. Last, it writes `site/gallery/gallery.ma
 SHA-256 hash of every output, which this page reads for image dimensions) and fails when the committed files together
 pass 4 MB. Raw captures stay in `site/gallery/showcase-out/`, which git ignores.
 
-Two runs on the same machine write the same bytes. Another operating system rasterizes fonts differently, so expect
-small pixel differences in images regenerated there: regenerate on one OS if the committed files must not churn. The
+Two runs on the same machine write the same bytes. Frames, the hero and portfolio images use bundled fonts, so on
+another operating system the images keep their size and their text stays in place; only the antialiasing of glyph
+edges differs (see [same output on every system](/showcase-kit/guides/frames/#same-output-on-every-system)). The
+bytes still change, so regenerate on one OS if the committed files must not churn. The
 [config reference](/showcase-kit/reference/config/) lists every key the two configs use.

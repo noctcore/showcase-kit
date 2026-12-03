@@ -37,7 +37,9 @@ npx showcase hero   # writes assets/showcase/hero.webp
 ## Composition
 
 - **Text.** The logo (fitted into a 96 px square at the default height), then `name`, then `tagline`,
-  vertically centered on the left. The `row` and `centered` layouts center it at the top instead.
+  vertically centered on the left. The `row` and `centered` layouts center it at the top instead. The name
+  is set in the bundled Manrope Bold and the tagline in Manrope Medium, so the banner looks the same on
+  every system ([what still varies](/showcase-kit/guides/frames/#same-output-on-every-system)).
 - **Windows.** `shots` lists the shot ids to show, back to front, and defaults to as many of the first
   shots as the layout shows. In `stack`, each window is half the banner's width and tilted a few
   degrees. Every window is framed with your `frame` settings (style, theme, title, radius, shadow). The

@@ -36,7 +36,10 @@ drives the app with [Playwright](https://playwright.dev) (a web app in headless 
 app over the Chrome DevTools Protocol, or a terminal app in a pseudo terminal), settles each view and
 captures the same pixels on every run. Before the shutter it turns off motion, zeroes transitions,
 finishes or resets animations, hides the caret and waits for fonts; a terminal app gets a fixed size, `TZ=UTC`,
-a fixed locale and a bundled font.
+a fixed locale and a bundled font. Frames, the hero and portfolio images draw their text with bundled fonts too, so
+the same captures framed on Linux, macOS or Windows come out the same size with the same text, apart from
+antialiasing (the [reproducibility notes](https://noctcore.github.io/showcase-kit/guides/frames/#same-output-on-every-system)
+say what still varies).
 
 From one config it produces:
 

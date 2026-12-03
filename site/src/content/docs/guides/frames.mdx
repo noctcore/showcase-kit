@@ -40,7 +40,7 @@ config reference under [`frame`](/showcase-kit/reference/config/#frame) and
 | `'none'` | No bar and no title: just the rounded screenshot. |
 | `'browser'` | A 44 px browser toolbar: traffic lights, back, forward and reload, and an address bar showing `address`. |
 | `'windows'` | A 32 px Windows title bar: the title on the left, minimize, maximize and close on the right. |
-| `'terminal'` | A 34 px terminal bar: traffic lights and a tab with a prompt icon and the title in a monospace font. |
+| `'terminal'` | A 34 px terminal bar: traffic lights and a tab with a prompt icon and the title in the bundled JetBrains Mono. |
 
 Each style on Nightjar, the fixture app of the docs gallery. Select one to open the file; the
 [gallery](/showcase-kit/gallery/#frame-styles-and-backgrounds) has the config that made each.
@@ -191,6 +191,39 @@ outputs: {
 
 `frame` then writes nothing and says so, `all` goes straight from capture to the portfolio export, and
 `readme` explains that there is nothing to list.
+
+## Same output on every system
+
+Frame titles, the address bar, the hero's name and tagline and the portfolio images are drawn with fonts that ship
+inside the package, never with the fonts installed on the machine:
+
+- **Manrope** (a variable font, weights 200 to 800) for every title, the address bar and the hero text. It covers
+  Latin, Latin Extended, Greek and Cyrillic.
+- **JetBrains Mono** for the tab title of the `terminal` style, the same font terminal apps are rendered with.
+
+Both are inlined into the page the kit renders, so framing makes no network request. The pages also turn off font
+hinting (`text-rendering: geometricPrecision`), which keeps every glyph at the width the font file gives it: without
+that, Chromium on Linux rounds each letter to whole pixels and a title comes out a few pixels wider than on macOS.
+
+What that buys: the same raw captures framed on Linux, macOS and Windows give images of the same size with the text
+in the same place. The test suite proves it on all three in CI: it renders a frame title, checks that Chromium drew
+it with the bundled file, and compares it with a committed golden image. The text's bounding box may move by at most
+1 device pixel and the mean difference of the title bar's grey levels may be at most 4 of 255. Measured in CI against
+a golden from macOS: Linux 0.6 to 0.9 with the same bounding box, Windows 0.7 to 1.4 with the box within 1 pixel. A
+system font in its place measures about 7, with the text a few pixels wider.
+
+What still varies:
+
+- **Antialiasing.** Each operating system rasterizes glyph edges its own way, so the bytes differ in the edge pixels
+  of letters. Regenerate committed images on one OS if they must not change at all.
+- **Scripts the fonts do not cover.** A title or tagline in Chinese, Japanese, Korean, Arabic, Hebrew, Devanagari or
+  with emoji falls back to the system's fonts for those characters, and those differ between systems.
+- **The captured app's own fonts.** The kit frames what the capture shows. A web app that loads its own web fonts
+  looks the same everywhere; one that uses a system font stack (`system-ui`, `-apple-system`, `Segoe UI`) is
+  captured in whatever that machine has. Terminal apps are rendered with the bundled JetBrains Mono.
+- **The Chromium version.** A different Playwright or browser build can change how text and shadows are drawn.
+
+The fonts are under the SIL Open Font License 1.1; the licenses ship with the package in `dist/fonts/`.
 
 ## Running it
 

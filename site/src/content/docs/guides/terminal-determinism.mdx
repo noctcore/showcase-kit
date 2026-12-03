@@ -10,9 +10,10 @@ everything about the terminal it controls; the rest (data, time, animation, lang
 app. This page lists both halves.
 
 The result to aim for: **same OS, same pixels.** Two runs on one OS produce identical PNGs, and
-two recordings of a clip of an app with a frozen screen produce byte-identical files. Across
-operating systems expect small anti-aliasing differences, so run the captures on one OS if committed
-images must not churn.
+two recordings of a clip of an app with a frozen screen produce byte-identical files. The terminal
+font and the frame's fonts are bundled, so across operating systems the layout and the size stay the
+same and only the anti-aliasing of glyph edges differs; run the captures on one OS if committed images
+must not churn.
 
 ## What the kit does for you
 

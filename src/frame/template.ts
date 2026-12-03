@@ -1,4 +1,5 @@
 import type { ResolvedBackground, ResolvedFrame } from '../config/types.js';
+import { MONO, SANS, UI_MONO_FAMILY, uiFontCss } from './fonts.js';
 
 /** Title bar height per style, in CSS pixels at scale 1. */
 export const BAR_HEIGHT: Record<ResolvedFrame['style'], number> = {
@@ -30,9 +31,6 @@ const THEMES = {
     terminal: '#e7e9ee',
   },
 } as const;
-
-const SANS = "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif";
-const MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
 
 const LIGHTS = ['#ff5f57', '#febc2e', '#28c840'];
 
@@ -252,7 +250,7 @@ function barMarkup(
       `<div style="display:flex;align-items:center;gap:${px(7 * s)};height:${px(22 * s)};padding:0 ${px(12 * s)};` +
       `border-radius:${px(6 * s)};background:${theme.field}">${icon(ICONS.prompt, 11 * s, theme.title, 1.2)}` +
       `${title ? `<span>${escapeHtml(title)}</span>` : ''}</div>`;
-    inner = lights(11) + centered(tab, `500 ${px(12 * s)}/1 ${MONO}`);
+    inner = lights(11) + centered(tab, `400 ${px(12 * s)}/1 ${MONO}`);
   }
   return (
     `<div style="box-sizing:border-box;position:relative;display:flex;align-items:center;` +
@@ -260,13 +258,17 @@ function barMarkup(
   );
 }
 
-/** A minimal HTML page: fixed-size body, the frame background, `body` markup centered. */
+/**
+ * A minimal HTML page: fixed-size body, the frame background, `body` markup centered, and the bundled UI fonts
+ * inlined (the mono face only when the markup uses it).
+ */
 export function page(canvas: { width: number; height: number }, background: string, body: string, css = ''): string {
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
 <style>
+  ${uiFontCss({ mono: body.includes(UI_MONO_FAMILY) })}
   html, body { margin: 0; padding: 0; }
   body {
     width: ${px(canvas.width)}; height: ${px(canvas.height)}; overflow: hidden; position: relative;
@@ -281,7 +283,7 @@ ${css}
 }
 
 /**
- * A self-contained HTML page that shows the screenshot in its frame. No network, system fonts only.
+ * A self-contained HTML page that shows the screenshot in its frame. No network; text uses the bundled fonts.
  *
  * Without `imageSrc` the page is the frame around a hole: the background moves from `body` to `#backdrop`, which
  * the caller clips around `#hole`, so a screenshot with a transparent background leaves the hole see-through.

@@ -10,8 +10,10 @@ export default defineConfig({
   clean: true,
   sourcemap: false,
   splitting: true,
-  // The terminal renderer reads its bundled fonts from `./fonts/` next to the chunk that holds it.
+  // The terminal renderer and the frame, hero and portfolio pages read their bundled fonts from `./fonts/` next to
+  // the chunk that holds them.
   onSuccess: async () => {
     cpSync('src/tty/fonts', 'dist/fonts', { recursive: true });
+    cpSync('src/fonts', 'dist/fonts', { recursive: true });
   },
 });
