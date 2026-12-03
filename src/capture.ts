@@ -289,7 +289,9 @@ async function captureCdp(
         // On the captured page only, not the app's other windows. The page is already running, so it reloads
         // below for the clock, the seed, the storage and the WebSocket blocking to reach the app's first script.
         await freezeEmulation(cdp, freeze);
-        undoScope = await freezeScope(page, freeze, hostOf(page.url()));
+        // Bounded: Playwright's `page.route` takes no timeout, and on full Chromium it can wait for good for a reply to
+        // its own `Fetch.enable` on a page attached over CDP (issue 66, about once in 500 CI runs).
+        undoScope = await bounded('setting up the freeze routes and scripts', freezeScope(page, freeze, hostOf(page.url())), config.timeouts.readyMs);
       }
       for (const [index, lang] of langs.entries()) {
         if (freeze) {
@@ -332,6 +334,22 @@ async function captureCdp(
   }
   throwOnFailures(failures, files);
   return files;
+}
+
+/**
+ * `promise`, or a failure naming `step` after `ms`: for a Playwright call on an attached app that takes no timeout of
+ * its own, so a stuck call fails the capture instead of hanging it.
+ */
+async function bounded<T>(step: string, promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ShowcaseError(`${step} did not finish within ${String(ms)}ms on the attached app.`)), ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** How long one step of letting go of an attached app may take before the kit moves on without it. */
