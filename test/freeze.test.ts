@@ -5,7 +5,7 @@ import type { AddressInfo, Socket } from 'node:net';
 import { join } from 'node:path';
 import { chromium, type Browser, type Frame, type Page } from 'playwright';
 import sharp from 'sharp';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { capture } from '../src/capture.js';
 import type { ShowcaseConfig } from '../src/config/types.js';
 import { freezeContextOptions, isBlocked, needsReload, storageEntries } from '../src/freeze.js';
@@ -674,15 +674,23 @@ describe.each(BUILDS)('freeze, cdp mode ($build)', ({ browser: build }) => {
   });
 
   it('lets go of the app when setup throws', async () => {
+    // Where the test was if it times out (issue 66): before `setup` the kit holds, reloads and waits for the app;
+    // after it, a teardown step that runs long names itself in a warning, and the release checks are bounded.
+    let phase = 'attaching, holding and reloading (before setup)';
+    onTestFailed(() => {
+      console.error(`lets go of the app when setup throws: failed while ${phase}`);
+    });
     const failing = fixtureConfig(tempDir(), {
       target: { mode: 'cdp', cdpUrl, pageMatch: '127.0.0.1' },
       shots: [{ id: 'page' }],
       freeze: { network: 'local-only' },
       setup: async () => {
+        phase = 'letting go of the app (setup threw)';
         throw new Error('setup failed on purpose');
       },
     });
     await expect(capture(failing)).rejects.toThrow(/setup failed on purpose/);
+    phase = 'checking that the app was let go';
     await expectReleased();
   });
 });
