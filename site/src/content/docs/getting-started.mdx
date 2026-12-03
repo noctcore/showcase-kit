@@ -13,7 +13,7 @@ linked at the end.
 
 - **Node 22 or newer.** A `showcase.config.ts` needs Node 22.18 or newer (the kit imports it with
   Node's built-in type stripping); a `showcase.config.mjs` works on any Node 22.
-- **Playwright 1.50 or newer and its Chromium.** Playwright is a peer dependency, so the kit uses the
+- **Playwright 1.54 or newer and its Chromium.** Playwright is a peer dependency, so the kit uses the
   same Playwright, and the same downloaded browser, as your end to end tests if you have them. To skip
   the download, set `browser: { channel: 'chrome' }` (or `'msedge'`) in the config and the kit launches
   the installed browser instead.

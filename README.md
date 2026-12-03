@@ -83,7 +83,7 @@ pnpm add -D @noctcore/showcase-kit playwright
 npx playwright install chromium
 ```
 
-(`npm i -D` and `bun add -d` work the same.) Requires Node 22 or newer and Playwright 1.50 or newer. Terminal
+(`npm i -D` and `bun add -d` work the same.) Requires Node 22 or newer and Playwright 1.54 or newer. Terminal
 apps also need `@lydell/node-pty`.
 
 ## Quick start
@@ -134,6 +134,7 @@ export default defineConfig({
 | [Config reference](https://noctcore.github.io/showcase-kit/reference/config/) | Every config key, its type and default |
 | [CLI reference](https://noctcore.github.io/showcase-kit/reference/cli/) | Every command and option |
 | [Programmatic API](https://noctcore.github.io/showcase-kit/reference/api/) | Everything the package exports |
+| [Stability and support](https://noctcore.github.io/showcase-kit/stability/) | What 1.0 promises, deprecations, supported Node, Playwright and OS versions |
 
 ## Changelog
 
