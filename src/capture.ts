@@ -86,9 +86,11 @@ async function cdpViewportShot(page: Page, path: string, config: ResolvedWebConf
   await freezeAnimations(page);
   const cdp = await page.context().newCDPSession(page);
   try {
-    // A clip at the device scale: the page's own pixel ratio is the emulated one, but the capture ignores it.
+    // A clip at the device scale (the page's own pixel ratio is the emulated one, but the capture ignores it), at the
+    // scroll position: a clip is in page coordinates, so without the visual viewport's offset a scrolled page is shifted.
+    const { cssVisualViewport } = await cdp.send('Page.getLayoutMetrics');
     const { width, height } = config.viewport;
-    const clip = { x: 0, y: 0, width, height, scale: config.deviceScaleFactor };
+    const clip = { x: cssVisualViewport.pageX, y: cssVisualViewport.pageY, width, height, scale: config.deviceScaleFactor };
     const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip });
     await writeFile(path, Buffer.from(data, 'base64'));
   } finally {
@@ -464,14 +466,17 @@ async function settle(config: ResolvedWebConfig, page: Page, shot: ResolvedWebSh
   }
   const style = await page.addStyleTag({ content: DETERMINISM_CSS + (config.css ? `\n${config.css}` : '') });
   const fontsMs = config.target.waitUntil === 'load' ? undefined : FONTS_READY_MS;
-  await page.evaluate(async fontsMs => {
+  const fontsTimedOut = await page.evaluate(async fontsMs => {
     // Without a bound unless the kit skipped `load`, where an older Chromium holds this until `load` (never, maybe).
-    await (fontsMs === undefined
-      ? document.fonts.ready
-      : Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, fontsMs))]));
+    const bound = fontsMs === undefined ? [] : [new Promise<boolean>(resolve => setTimeout(() => resolve(true), fontsMs))];
+    const timedOut = await Promise.race([document.fonts.ready.then(() => false), ...bound]);
     // Two frames: one for pending style changes to apply, one for them to paint.
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return timedOut;
   }, fontsMs);
+  if (fontsTimedOut) {
+    log.warn(`  ${shot.id}: web fonts did not finish loading within ${String(FONTS_READY_MS)}ms (the page has not fired load), so the shot may use fallback fonts`);
+  }
   if (shot.delayMs > 0) await page.waitForTimeout(shot.delayMs);
   return style;
 }

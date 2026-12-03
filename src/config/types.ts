@@ -213,7 +213,7 @@ export interface UrlTarget {
   /**
    * What a page load waits for before the kit goes on: the first load in url mode, the reload `freeze` needs in cdp mode,
    * `freeze.reloadPerShot` and each shot's `nav` `goto`. `'load'` waits for the `load` event, `'domcontentloaded'` for the
-   * document to be parsed and `'commit'` only for the response to arrive. Use a later-than-needed one for a page whose
+   * document to be parsed and `'commit'` only for the response to arrive. Pick an earlier event than `load` for a page whose
    * `load` is late or never fires (a long-polling widget, a held third-party frame, a Chromium headless shell hang). The
    * `ready` selector and a shot's `waitFor` still run after it, so with `'commit'` set `ready` to something the page
    * renders. After `setup` the kit waits for `load` (`'domcontentloaded'` with either of the other two).
@@ -239,7 +239,7 @@ export interface CdpTarget {
   /**
    * What a page load waits for before the kit goes on: the first load in url mode, the reload `freeze` needs in cdp mode,
    * `freeze.reloadPerShot` and each shot's `nav` `goto`. `'load'` waits for the `load` event, `'domcontentloaded'` for the
-   * document to be parsed and `'commit'` only for the response to arrive. Use a later-than-needed one for a page whose
+   * document to be parsed and `'commit'` only for the response to arrive. Pick an earlier event than `load` for a page whose
    * `load` is late or never fires (a long-polling widget, a held third-party frame, a Chromium headless shell hang). The
    * `ready` selector and a shot's `waitFor` still run after it, so with `'commit'` set `ready` to something the page
    * renders. After `setup` the kit waits for `load` (`'domcontentloaded'` with either of the other two).

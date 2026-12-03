@@ -1,12 +1,13 @@
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import sharp from 'sharp';
+import { chromium, errors } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { capture } from '../src/capture.js';
 import type { ShowcaseConfig, WebConfig } from '../src/config/types.js';
 import { ShowcaseError } from '../src/errors.js';
-import { siteOf } from '../src/load.js';
-import { fixtureConfig, tempDir } from './helpers.js';
+import { siteOf, waitForLoad } from '../src/load.js';
+import { fixtureConfig, freePort, tempDir } from './helpers.js';
 
 // A page that never fires `load` because a cross-origin frame never finishes, while it opens a popup: the shape of the
 // Chromium headless shell hang (#45). The hang itself is a race in Chromium, so the frame here never finishes on
@@ -168,6 +169,86 @@ describe('target.waitUntil on a page that never fires load', () => {
       }),
     );
     expect(result.files.map(file => file.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('target.waitUntil in cdp mode', () => {
+  let server: HangServer;
+  beforeAll(async () => {
+    server = await serveHang();
+  });
+  afterAll(async () => {
+    await server.close();
+  });
+
+  // The kit reloads the attached page for `freeze`; the page never fires load, so only a reload that does not wait for
+  // it gets through.
+  async function captureCdp(waitUntil: 'load' | 'domcontentloaded'): Promise<unknown> {
+    const port = await freePort();
+    const browser = await chromium.launch({ args: [`--remote-debugging-port=${String(port)}`] });
+    try {
+      const page = await browser.newPage();
+      await page.goto(`${server.url}?done&slow`, { waitUntil: 'domcontentloaded' });
+      const config = fixtureConfig(tempDir(), {
+        target: { mode: 'cdp', cdpUrl: `http://127.0.0.1:${String(port)}`, waitUntil },
+        ready: undefined,
+        freeze: { random: 1 },
+        timeouts: { readyMs: 2_000, shotMs: 2_000, networkIdleMs: 0 },
+        shots: [{ id: 'page' }],
+      });
+      return await capture(config).catch((caught: unknown) => caught);
+    } finally {
+      await browser.close();
+    }
+  }
+
+  it('times out on the freeze reload with load', async () => {
+    expect(((await captureCdp('load')) as Error).name).toBe('TimeoutError');
+  });
+
+  it('captures with domcontentloaded', async () => {
+    const result = (await captureCdp('domcontentloaded')) as { files?: unknown[] };
+    expect(result.files).toHaveLength(1);
+  });
+});
+
+describe('the load hang wording follows the event waited for', () => {
+  let server: HangServer;
+  beforeAll(async () => {
+    server = await serveHang();
+  });
+  afterAll(async () => {
+    await server.close();
+  });
+
+  // The hang page (popup open, cross-site frame never finishing) with a wait that times out after `commit`.
+  async function timeoutOn(waitUntil: 'load' | 'domcontentloaded' | 'commit'): Promise<unknown> {
+    const config = fixtureConfig(tempDir(), { target: { mode: 'url', url: server.url, waitUntil }, ready: undefined });
+    if (config.target.mode === 'tty' || config.target.mode === 'image') throw new Error('unexpected mode');
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      return await waitForLoad(page, config as never, 1_000, async () => {
+        await page.goto(`${server.url}?popup=1`, { waitUntil: 'commit' });
+        await new Promise(resolve => setTimeout(resolve, 1_500));
+        throw new errors.TimeoutError('waiting');
+      }).catch((caught: unknown) => caught);
+    } finally {
+      await browser.close();
+    }
+  }
+
+  it('names the hang and the waitUntil workaround on a load wait', async () => {
+    const error = await timeoutOn('load');
+    expect(error).toBeInstanceOf(ShowcaseError);
+    expect((error as Error).message).toContain('never fired load');
+    expect((error as Error).message).toContain("target.waitUntil: 'domcontentloaded'");
+  });
+
+  it.each(['domcontentloaded', 'commit'] as const)('leaves the timeout alone on a %s wait', async waitUntil => {
+    const error = await timeoutOn(waitUntil);
+    expect(error).not.toBeInstanceOf(ShowcaseError);
+    expect((error as Error).name).toBe('TimeoutError');
   });
 });
 
