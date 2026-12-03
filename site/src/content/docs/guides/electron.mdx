@@ -123,8 +123,9 @@ too, with a few differences, because the page is already running when the kit co
   covered, besides the gaps listed for url mode: the app's
   other windows; frames, workers and shared workers that were already running when the kit attached
   (a shared worker that another window keeps alive does not restart with the reload); service
-  workers, which the kit cannot turn off in a running app; and requests from Electron's main process,
-  which never pass through the browser.
+  workers, which the kit cannot turn off in a running app; requests from Electron's main process,
+  which never pass through the browser; and the guest page of a `<webview>` tag, which is a DevTools
+  target of its own type (`webview`) that the kit does not attach to, so nothing it loads is held.
 - For `network` the kit opens a DevTools connection of its own to `cdpUrl`. When the capture ends,
   or fails (an error in `setup`, for one), it detaches every session it opened and closes that
   connection, and if the kit itself dies the connection closes with it. Nothing stays attached,

@@ -14,7 +14,8 @@ import { ShowcaseError } from './errors.js';
 // from the page's auto-attach; and every shared worker that starts while the kit is attached (held on its first line).
 // Popups of a held page are held too, but Chromium can let a popup's first requests go before the kit's session is in
 // place, so they are not guaranteed. In cdp mode, the app's other windows and shared workers that were already running
-// are left alone.
+// are left alone, and an Electron `<webview>` guest (a target of type `webview`, outside the `iframe` filter) is not
+// held.
 // WebSockets never pass through `Fetch`: Playwright's `routeWebSocket` and a `WebSocketStream` guard block the page's;
 // workers' are not blocked.
 //
@@ -288,7 +289,9 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     closing = true;
     const off = { autoAttach: false, waitForDebuggerOnStart: false };
     await send('Target.setAutoAttach', off).catch(() => {});
-    // No frame attaches and waits for the kit after this, so none is left paused when the sessions go.
+    // No frame attaches and waits for the kit after this, so none is left paused when the sessions go. Defensive: it
+    // closes a window in which a frame could attach and never be resumed, but no hang has been traced to that window
+    // (one unexplained cdp teardown timeout on CI was the reason to add it, and its cause is unproven).
     for (const sessionId of parents) await send('Target.setAutoAttach', off, sessionId).catch(() => {});
     await Promise.all(work);
     for (const sessionId of sessions) await send('Target.detachFromTarget', { sessionId }).catch(() => {});

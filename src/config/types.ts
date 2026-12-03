@@ -697,7 +697,7 @@ export interface FreezeOptions {
    * the hosts and paths it lists. Not covered: workers' WebSockets and `WebSocketStream`s, popups (not guaranteed),
    * workers whose script is not an http(s) URL (`blob:`, `data:`, `file:`, an app's own protocol), WebRTC,
    * WebTransport and the browser's own DNS prefetching; in cdp mode also the app's other windows, anything already
-   * running when the kit attached, service workers and Electron's main process.
+   * running when the kit attached, service workers, Electron's main process and `<webview>` guest pages.
    */
   network?: FreezeNetwork;
   /** The user agent the page sees, in `navigator.userAgent` and in request headers. */
