@@ -196,6 +196,7 @@ async function prepare(page: Page, look: ResolvedTerminalOptions): Promise<CellM
  * change it per page; a mismatch throws a `ShowcaseError`. The page is taken over: its content and viewport are
  * set here. Later renders with the same look only swap the grid, so rendering clip frames stays cheap. A theme with
  * other than 16 ansi colors or a color that is not `#rrggbb` throws a `ShowcaseError` before the page is touched.
+ * @experimental The terminal engine may change in a minor release.
  */
 export const renderTtyScreen: RenderTtyScreen = async (page, screen: TtyScreen, look, deviceScaleFactor) => {
   // A public entry point: theme colors go into the page's CSS, so a hand-built look is checked like a resolved one.

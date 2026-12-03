@@ -70,6 +70,7 @@ function named(name: string, source: string, opts: KeyOptions): string {
 /**
  * Turn `Keys` into keystrokes: one string of bytes per key, to be written one at a time. Plain text is typed a
  * character at a time; `{Name}` is a key (see `KNOWN`); `{{` is a literal `{`. Unknown names are errors.
+ * @experimental The terminal engine may change in a minor release.
  */
 export function parseKeys(keys: Keys, opts: KeyOptions = {}): string[] {
   const strokes: string[] = [];

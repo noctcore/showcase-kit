@@ -77,7 +77,10 @@ export interface TerminalOptions {
   cursor?: 'hide' | 'show';
 }
 
-/** `TerminalOptions` with every default filled in and every file path absolute. */
+/**
+ * `TerminalOptions` with every default filled in and every file path absolute.
+ * @experimental The terminal engine may change in a minor release.
+ */
 export interface ResolvedTerminalOptions {
   theme: TerminalTheme;
   font: {
@@ -93,7 +96,10 @@ export interface ResolvedTerminalOptions {
   cursor: 'hide' | 'show';
 }
 
-/** How to start the app under a pseudo terminal. */
+/**
+ * How to start the app under a pseudo terminal.
+ * @experimental The terminal engine may change in a minor release.
+ */
 export interface TtySessionOptions {
   /** A string runs through the shell, like `target.start`; an array is spawned directly. */
   command: string | [file: string, ...args: string[]];
@@ -139,12 +145,16 @@ export interface TtySession {
   readonly exited: Promise<number | null>;
 }
 
-/** Starts a session. Implemented by the engine; lazily loads the PTY package with a friendly install error. */
+/**
+ * Starts a session. Implemented by the engine; lazily loads the PTY package with a friendly install error.
+ * @experimental The terminal engine may change in a minor release.
+ */
 export type OpenTtySession = (opts: TtySessionOptions) => Promise<TtySession>;
 
 /**
  * Renders a screen to a PNG in an existing Chromium page (the kit's browser), at `deviceScaleFactor`.
  * The PNG is the terminal area: grid plus padding on the theme background, ready for `frame`, `portfolio` and `hero`.
+ * @experimental The terminal engine may change in a minor release.
  */
 export type RenderTtyScreen = (
   page: Page,

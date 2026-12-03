@@ -113,10 +113,10 @@ describe('capture, url mode with a start command', () => {
     });
     const result = await capture(config);
     expect(result.files).toHaveLength(2);
-    expect(result.startedPid).toBeTypeOf('number');
+    expect(result).not.toHaveProperty('startedPid');
 
     const pids = readPids(pidFile);
-    for (const pid of [result.startedPid!, pids.server, pids.grandchild]) {
+    for (const pid of [pids.server, pids.grandchild]) {
       expect(isAlive(pid), `pid ${String(pid)} should be gone`).toBe(false);
     }
   });

@@ -1,8 +1,8 @@
 /**
  * The programmatic API reference: every export of src/index.ts, read with the
  * type checker (re-exports resolved to their declarations), grouped by the
- * module index.ts takes it from, marked runtime or type-only, with its JSDoc
- * summary and signature.
+ * module index.ts takes it from, marked runtime or type-only and stable or
+ * experimental, with its JSDoc summary and signature.
  */
 import { relative } from 'node:path';
 import ts from 'typescript';
@@ -106,6 +106,7 @@ export function buildApiReference(program: ts.Program = libraryProgram()): ApiRe
       name,
       kind,
       runtime,
+      tier: ts.getJSDocTags(decl).some((tag) => tag.tagName.text === 'experimental') ? 'experimental' : 'stable',
       group,
       source: relative(REPO_ROOT, decl.getSourceFile().fileName).split('\\').join('/'),
       summary,

@@ -26,7 +26,7 @@ const SOURCE_URL = 'https://github.com/noctcore/showcase-kit/blob/main/';
         {entry.name}
       </h3>
       <p class="reference-meta">
-        {entry.kind}, {entry.runtime ? 'runtime export' : 'type-only export'}, from{' '}
+        {entry.tier}, {entry.kind}, {entry.runtime ? 'runtime export' : 'type-only export'}, from{' '}
         <a href={`${SOURCE_URL}${entry.source}`}>
           <code>{entry.source}</code>
         </a>

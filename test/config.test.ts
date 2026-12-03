@@ -389,7 +389,7 @@ describe('freeze', () => {
         },
       }),
     ).toEqual([
-      'freeze.locale: unknown key (expected one of: time, timezone, network, userAgent, localStorage, pointer, random, reloadPerShot)',
+      'freeze.locale: reserved for a later version of showcase-kit and not supported yet',
       'freeze.time: must be a Date, an ISO date string or epoch milliseconds, got "next friday"',
       'freeze.timezone: is not an IANA time zone such as "UTC" or "Europe/Warsaw": "Mars/Olympus"',
       'freeze.network.block: unknown key (expected one of: allow)',

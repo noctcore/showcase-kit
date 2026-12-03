@@ -47,6 +47,9 @@ const IMAGE_SHOT_ELSEWHERE: Readonly<Record<string, string>> = {
   nav: `${NOT_IN_IMAGE_MODE} (the shot is the file at src)`,
   keys: 'only used in tty mode',
   restart: 'only used in tty mode',
+  // A per-shot viewport and color scheme are reserved for web shots; in image mode they have no meaning.
+  viewport: IMAGE_REJECTED_KEYS.viewport ?? '',
+  colorScheme: IMAGE_REJECTED_KEYS.colorScheme ?? '',
 };
 
 export function resolveImageTarget(issues: Issues, value: Obj, rootDir: string): ResolvedImageTarget {

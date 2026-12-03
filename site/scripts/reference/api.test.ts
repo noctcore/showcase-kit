@@ -53,7 +53,6 @@ const UNDOCUMENTED = [
   'RecordOptions',
   'RecordedClip',
   'RecordedFile',
-  'TERMINAL_DEFAULTS',
 ];
 
 describe('the API reference', () => {
@@ -71,6 +70,12 @@ describe('the API reference', () => {
 
   test('only the listed exports lack a JSDoc summary', () => {
     expect([...undocumented].sort()).toEqual([...UNDOCUMENTED].sort());
+  });
+
+  test('only the terminal engine is experimental', () => {
+    const experimental = reference.exports.filter((e) => e.tier === 'experimental');
+    expect(experimental.length).toBeGreaterThan(0);
+    for (const entry of experimental) expect({ name: entry.name, source: entry.source }).toEqual({ name: entry.name, source: expect.stringMatching(/^src\/tty\//) });
   });
 
   test('every export has a signature', () => {
