@@ -72,6 +72,33 @@ async function playwrightScreenshot(page: Page, path: string): Promise<void> {
   await page.screenshot({ path, type: 'png', animations: 'disabled', caret: 'hide', scale: 'device' });
 }
 
+/**
+ * The screenshot when `target.waitUntil` is not `load`: Chromium's own capture, as cdp mode takes it. Playwright's
+ * screenshot waits for the page's fonts, and in older Chromiums (Playwright 1.54 and 1.58, not 1.65) `document.fonts.ready` does not settle until the
+ * page fires `load`, so on a page whose `load` never comes it would wait for exactly what `waitUntil` skipped.
+ */
+function cdpScreenshot(config: ResolvedWebConfig): Session['screenshot'] {
+  return (page, path) => cdpViewportShot(page, path, config);
+}
+
+async function cdpViewportShot(page: Page, path: string, config: ResolvedWebConfig): Promise<void> {
+  await page.bringToFront();
+  await freezeAnimations(page);
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    // A clip at the device scale: the page's own pixel ratio is the emulated one, but the capture ignores it.
+    const { width, height } = config.viewport;
+    const clip = { x: 0, y: 0, width, height, scale: config.deviceScaleFactor };
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip });
+    await writeFile(path, Buffer.from(data, 'base64'));
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+}
+
+/** How long `settle` waits for `document.fonts.ready` when the kit does not wait for `load`: see `cdpScreenshot`. */
+const FONTS_READY_MS = 3_000;
+
 /** Capture raw screenshots of every selected shot in every selected language. */
 export async function capture(config: ResolvedConfig, options: CaptureOptions = {}): Promise<CaptureResult> {
   if (isTtyConfig(config)) {
@@ -183,7 +210,7 @@ async function captureUrl(
         const session: Session = {
           config,
           resolveNav: goto => navUrl(goto, target.url),
-          screenshot: playwrightScreenshot,
+          screenshot: config.target.waitUntil === 'load' ? playwrightScreenshot : cdpScreenshot(config),
         };
         await shootAll(session, page, shots, lang, files, failures);
       } finally {
@@ -436,11 +463,15 @@ async function settle(config: ResolvedWebConfig, page: Page, shot: ResolvedWebSh
     });
   }
   const style = await page.addStyleTag({ content: DETERMINISM_CSS + (config.css ? `\n${config.css}` : '') });
-  await page.evaluate(async () => {
-    await document.fonts.ready;
+  const fontsMs = config.target.waitUntil === 'load' ? undefined : FONTS_READY_MS;
+  await page.evaluate(async fontsMs => {
+    // Without a bound unless the kit skipped `load`, where an older Chromium holds this until `load` (never, maybe).
+    await (fontsMs === undefined
+      ? document.fonts.ready
+      : Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, fontsMs))]));
     // Two frames: one for pending style changes to apply, one for them to paint.
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  });
+  }, fontsMs);
   if (shot.delayMs > 0) await page.waitForTimeout(shot.delayMs);
   return style;
 }

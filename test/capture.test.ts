@@ -31,6 +31,17 @@ describe('capture, url mode', () => {
     await server.close();
   });
 
+  it('captures the same pixels with waitUntil: domcontentloaded as with load', async () => {
+    const shot = async (waitUntil: 'load' | 'domcontentloaded') => {
+      const config = fixtureConfig(tempDir(), { target: { mode: 'url', url: server.url, waitUntil } });
+      const { files } = await capture(config, { only: ['home', 'settings'] });
+      return Promise.all(files.map(async file => (await sharp(file.path).raw().toBuffer({ resolveWithObject: true })).data));
+    };
+    const [loaded, early] = [await shot('load'), await shot('domcontentloaded')];
+    expect(early).toHaveLength(2);
+    for (const [index, data] of early.entries()) expect(data.equals(loaded[index] ?? Buffer.alloc(0))).toBe(true);
+  });
+
   it('captures every shot at viewport x DPR, in every language', async () => {
     const root = tempDir();
     const config = fixtureConfig(root, {

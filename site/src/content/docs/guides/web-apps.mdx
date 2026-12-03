@@ -58,7 +58,10 @@ target: {
 mode, to `freeze.reloadPerShot` and to every shot's `nav` `goto`. The `ready` selector and a shot's
 `waitFor` run after it as before, and the best-effort network idle wait too, so with `'commit'`
 (which returns as soon as the response arrives) set `ready` to something the page renders. After
-`setup` the kit waits for `load`, or for `domcontentloaded` with either of the other two. Set it for a
+`setup` the kit waits for `load`, or for `domcontentloaded` with either of the other two. With
+either of the other two the kit also stops waiting for fonts after 3 s and takes the screenshot
+through Chromium's own capture, because older Chromiums (seen with the headless shells of Playwright 1.54 and 1.58, not 1.65) make both Playwright's screenshot and
+`document.fonts.ready` wait for `load` (the pixels match the default capture). Set it for a
 page whose `load` is late or never fires, see [Known limits](#known-limits). It is a url and cdp
 option: in tty and image mode it is an error.
 

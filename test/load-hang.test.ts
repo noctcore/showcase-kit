@@ -1,5 +1,6 @@
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { capture } from '../src/capture.js';
 import type { ShowcaseConfig, WebConfig } from '../src/config/types.js';
@@ -153,6 +154,9 @@ describe('target.waitUntil on a page that never fires load', () => {
     // networkIdleMs 0: the held image keeps the network busy, and that wait is a separate, bounded one.
     const { files } = await capture(config(waitUntil, { timeouts: { readyMs: 2_000, shotMs: 2_000, networkIdleMs: 0 } }));
     expect(files).toHaveLength(1);
+    // The same size as a Playwright screenshot: the viewport at device pixels.
+    const meta = await sharp(files[0]?.path ?? '').metadata();
+    expect([meta.width, meta.height]).toEqual([1280, 800]);
   });
 
   it('applies to a shot goto and to reloadPerShot', async () => {
