@@ -215,7 +215,10 @@ freeze: {
   - the page's WebSockets and `WebSocketStream`s;
   - the http(s) requests, redirect hops included, of the page's frames (cross-origin ones too), of
     its dedicated workers and the workers they start, of its frames' workers, and of every shared
-    worker that starts during the capture;
+    worker that starts during the capture. This holds whether the browser runs a cross-origin frame
+    in the page's process (Playwright's default headless shell) or isolates it in a process of its
+    own (full Chromium, Chrome, Edge and Electron): the kit holds such a frame separately, and the
+    test suite checks both;
   - service workers, which url mode turns off.
 
   The kit blocks the requests below Playwright's routes, over a DevTools connection of its own, so
