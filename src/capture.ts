@@ -62,8 +62,13 @@ interface Session {
   screenshot: (page: Page, path: string) => Promise<void>;
 }
 
-/** Playwright's own screenshot, which disables animations and hides the caret itself. */
+/**
+ * Playwright's own screenshot, which disables animations and hides the caret itself. The page comes to the front
+ * first: once it has opened a popup, full Chromium on Linux can stop drawing it (seen with the builds of Playwright 1.54
+ * to 1.58, not 1.65), and the screenshot then waits for a frame that never comes.
+ */
 async function playwrightScreenshot(page: Page, path: string): Promise<void> {
+  await page.bringToFront();
   await page.screenshot({ path, type: 'png', animations: 'disabled', caret: 'hide', scale: 'device' });
 }
 
@@ -262,22 +267,41 @@ async function captureCdp(
         await shootAll(session, page, shots, lang, files, failures);
       }
     } finally {
-      await undoStorage();
-      await undoScope();
-      await undoNetwork();
+      await teardown('removing the localStorage seed', undoStorage);
+      await teardown('removing the freeze routes and scripts', undoScope);
+      await teardown('letting go of freeze.network', undoNetwork);
       // Undo what can be undone in someone's running window: the size override and emulated media here,
       // the injected styles after each shot. Animations finished or cancelled for the shutter stay that
       // way until the app reloads (documented in the README).
-      await cdp.send('Emulation.clearDeviceMetricsOverride').catch(() => {});
-      await page.emulateMedia({ colorScheme: null, reducedMotion: null }).catch(() => {});
-      await cdp.detach().catch(() => {});
+      await teardown('clearing the viewport override', () => cdp.send('Emulation.clearDeviceMetricsOverride'));
+      await teardown('clearing the emulated media', () => page.emulateMedia({ colorScheme: null, reducedMotion: null }));
+      await teardown('detaching the DevTools session', () => cdp.detach());
     }
   } finally {
     // For a CDP connection this disconnects; it does not close the app.
-    await browser.close();
+    await teardown('disconnecting from the app', () => browser.close());
   }
   throwOnFailures(failures, files);
   return files;
+}
+
+/** How long one step of letting go of an attached app may take before the kit moves on without it. */
+const TEARDOWN_MS = 15_000;
+
+/**
+ * One step of letting go of an attached app. A step that fails is ignored (the page may be gone); a step that does not
+ * finish within `TEARDOWN_MS` is named in a warning and left behind, so it cannot block the capture.
+ */
+async function teardown(step: string, run: () => Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<'late'>(resolve => {
+    timer = setTimeout(() => resolve('late'), TEARDOWN_MS);
+  });
+  const outcome = await Promise.race([run().then(() => 'done', () => 'failed'), late]);
+  clearTimeout(timer);
+  if (outcome === 'late') {
+    log.warn(`  ${step} did not finish within ${String(TEARDOWN_MS / 1000)} s while letting go of the app; moving on without it.`);
+  }
 }
 
 async function pickPage(browser: Browser, target: CdpTarget, timeoutMs: number): Promise<Page> {

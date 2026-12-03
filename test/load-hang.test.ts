@@ -93,13 +93,6 @@ describe('a page that never fires load', () => {
     expect(message).toContain('timeouts.readyMs');
   });
 
-  it('points at the known limits first when freeze.network is on', async () => {
-    const withFreeze = config(`${server.url}?popup=1`, { freeze: { network: 'local-only' } });
-    const error = await capture(withFreeze).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(ShowcaseError);
-    expect((error as Error).message).toContain("browser: { channel: 'chromium' } (with freeze.network, read the known limits");
-  });
-
   it('describes what it saw without blaming the headless shell when the config picked another build', async () => {
     const error = await capture(config(`${server.url}?popup=1`, { browser: { channel: 'chromium' } })).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ShowcaseError);

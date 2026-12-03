@@ -88,15 +88,13 @@ function loadHangMessage(config: ResolvedWebConfig, timeoutMs: number, popup: st
   const { channel, executablePath, headless } = config.browser;
   // Only the default launch uses the headless shell; a channel, an executable or a cdp target is another build.
   const defaultShell = config.target.mode === 'url' && channel === undefined && executablePath === undefined && headless !== false;
-  // Full Chromium isolates a cross-site frame in a target of its own, which freeze.network does not hold yet (#61).
-  const caveat = config.freeze?.network === undefined ? '' : ' (with freeze.network, read the known limits in the web apps guide first)';
   const what = `The page never fired load within ${String(timeoutMs)}ms: it opened a popup (${popup}) while the cross-site frame ${frame} was still loading.`;
   const slow = 'If the frame is only slow, raise timeouts.readyMs (or timeouts.shotMs for a shot).';
   if (!defaultShell) return `${what} Keep the page from opening the popup during captures. ${slow}`;
   return (
     `${what} Chromium's headless shell can keep such a frame from ever finishing while automation is attached ` +
     `(${CHROMIUM_ISSUE}, ${PLAYWRIGHT_ISSUE}). Launch full Chromium instead of the headless shell with ` +
-    `browser: { channel: 'chromium' }${caveat}, which \`npx playwright install chromium\` also installs, or keep the ` +
+    `browser: { channel: 'chromium' }, which \`npx playwright install chromium\` also installs, or keep the ` +
     `page from opening the popup during captures. ${slow}`
   );
 }

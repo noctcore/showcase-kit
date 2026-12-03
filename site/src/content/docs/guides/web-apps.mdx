@@ -215,7 +215,10 @@ freeze: {
   - the page's WebSockets and `WebSocketStream`s;
   - the http(s) requests, redirect hops included, of the page's frames (cross-origin ones too), of
     its dedicated workers and the workers they start, of its frames' workers, and of every shared
-    worker that starts during the capture;
+    worker that starts during the capture. This holds whether the browser runs a cross-origin frame
+    in the page's process (Playwright's default headless shell) or isolates it in a process of its
+    own (full Chromium, Chrome, Edge and Electron): the kit holds such a frame separately, and the
+    test suite checks both;
   - service workers, which url mode turns off.
 
   The kit blocks the requests below Playwright's routes, over a DevTools connection of its own, so
@@ -243,6 +246,8 @@ freeze: {
     requests go before that, so they are not guaranteed to be blocked;
   - workers whose script is not an http(s) URL (`blob:`, `data:`, `file:` or an app's own protocol):
     not verified;
+  - an Electron `<webview>` guest page (cdp mode only, see
+    [Electron](/showcase-kit/guides/electron/#freeze-in-cdp-mode));
   - WebRTC (STUN and TURN), WebTransport, and DNS lookups the browser makes on its own for
     `dns-prefetch` hints (they fetch no content).
 - **`userAgent`** sets both `navigator.userAgent` and the request header, for apps that pick a layout
@@ -297,11 +302,8 @@ site (`app.example.com` and `cdn.example.com`) does not count, and neither does 
 the kit cannot read. What to do:
 
 - Launch full Chromium instead of the headless shell: `browser: { channel: 'chromium' }`.
-  `npx playwright install chromium` installs both. Full Chromium runs a cross-site frame in a
-  process and target of its own, and `freeze.network` does not hold those yet: the frame's redirect
-  hops and its workers' requests can reach other hosts
-  ([showcase-kit issue 61](https://github.com/noctcore/showcase-kit/issues/61)). The same is
-  expected, not tested, for `channel: 'chrome'` and `'msedge'`.
+  `npx playwright install chromium` installs both. `freeze.network` holds a cross-site frame there
+  too, although full Chromium runs it in a process of its own.
 - Or keep the page from opening the popup during captures, for example behind your fixture mode's
   query flag or `localStorage` key.
 - If the frame is only slow, raise `timeouts.readyMs` (or `timeouts.shotMs` for a shot's own
