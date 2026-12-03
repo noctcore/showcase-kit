@@ -1,5 +1,0 @@
----
-"@noctcore/showcase-kit": minor
----
-
-The Playwright peer range is now `>=1.54.0` (it was `>=1.50.0`). Breaking for anyone on Playwright 1.50 to 1.53: the test suite fails on those versions (the viewport of a page attached over CDP, `freeze.time` on an attached page, the framed clip comparison and, on 1.53, the animation determinism test), and 1.54.0 is the lowest version that passes it. Migration: upgrade `playwright` to 1.54.0 or newer; there is no upper limit. CI now runs the suite against the 1.54.0 floor and the newest Playwright, and runs a real terminal capture through the official `node-pty` 1.1.0 on all three systems, so the supported ranges are tested. The new [stability and support page](https://noctcore.github.io/showcase-kit/stability/) states what 1.0 promises (the CLI, the config keys and defaults, the exports), what it does not (output bytes, internals), how deprecations work (warn in a minor, remove in a major), and the supported Node, Playwright, operating system, browser and node-pty ranges.
