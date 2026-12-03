@@ -62,8 +62,13 @@ interface Session {
   screenshot: (page: Page, path: string) => Promise<void>;
 }
 
-/** Playwright's own screenshot, which disables animations and hides the caret itself. */
+/**
+ * Playwright's own screenshot, which disables animations and hides the caret itself. The page comes to the front
+ * first: once it has opened a popup, full Chromium on Linux can stop drawing it (seen with the builds of Playwright 1.54
+ * to 1.58, not 1.65), and the screenshot then waits for a frame that never comes.
+ */
 async function playwrightScreenshot(page: Page, path: string): Promise<void> {
+  await page.bringToFront();
   await page.screenshot({ path, type: 'png', animations: 'disabled', caret: 'hide', scale: 'device' });
 }
 
