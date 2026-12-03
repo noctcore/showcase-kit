@@ -201,9 +201,10 @@ inside the package, never with the fonts installed on the machine:
   Latin, Latin Extended, Greek and Cyrillic.
 - **JetBrains Mono** for the tab title of the `terminal` style, the same font terminal apps are rendered with.
 
-Both are inlined into the page the kit renders, so framing makes no network request. The pages also turn off font
-hinting (`text-rendering: geometricPrecision`), which keeps every glyph at the width the font file gives it: without
-that, Chromium on Linux rounds each letter to whole pixels and a title comes out a few pixels wider than on macOS.
+Both are inlined into the page the kit renders, so framing makes no network request. The pages also set
+`text-rendering: geometricPrecision`, which lays text out with unhinted subpixel advances, kerning and ligatures, so
+every glyph keeps the width the font file gives it: without that, Chromium on Linux rounds each letter's advance to
+whole pixels and a title comes out a few pixels wider than on macOS.
 
 What that buys: the same raw captures framed on Linux, macOS and Windows give images of the same size with the text
 in the same place. The test suite proves it on all three in CI: it renders a frame title, checks that Chromium drew
