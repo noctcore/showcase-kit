@@ -7,7 +7,10 @@
 // Env: TUI_GRANDCHILD=1 starts a sleeping grandchild and shows its PID; TUI_IGNORE_QUIT=1 ignores q and Ctrl+C;
 // TUI_APP_CURSOR=1 turns on application cursor keys (arrows then arrive as ESC O A); TUI_SPLIT_MS=<ms> writes each
 // frame in two parts, the bottom three rows <ms> later, like one write a pty delivers in two reads;
-// TUI_REDRAW_MS=<ms> redraws the same frame every <ms>, like an app that renders on a timer.
+// TUI_REDRAW_MS=<ms> redraws the same frame every <ms>, like an app that renders on a timer. The timer draws the frame
+// over the old one without clearing first, as a diffing renderer does: a clear followed by a redraw leaves the screen
+// blank for a moment, and on Windows ConPTY hands the two over in separate reads, so a screen sampled in between is
+// blank and the screen never looks settled (#54).
 import { spawn } from 'node:child_process';
 
 const out = process.stdout;
@@ -44,10 +47,10 @@ function box(row, col, width, height, title) {
   return s + move(row, col + 2) + esc('1m') + ` ${title} ` + esc('0m');
 }
 
-function draw() {
+function draw(clear = true) {
   const cols = out.columns ?? 80;
   const rows = out.rows ?? 24;
-  let s = esc('?25l') + esc('2J') + esc('H');
+  let s = esc('?25l') + (clear ? esc('2J') : '') + esc('H');
   s += esc('48;2;30;34;48m') + esc('38;2;180;190;254m') + ` fixture-tui · ${screen} `.padEnd(cols) + esc('0m');
   if (screen === 'services') {
     s += box(3, 2, 34, items.length + 2, 'Services');
@@ -114,4 +117,4 @@ out.on('resize', draw);
 
 out.write(esc('?1049h') + (appCursor ? esc('?1h') : ''));
 draw();
-if (redrawMs > 0) setInterval(draw, redrawMs);
+if (redrawMs > 0) setInterval(() => draw(false), redrawMs);
