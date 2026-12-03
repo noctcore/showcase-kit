@@ -692,8 +692,8 @@ export interface FreezeOptions {
   /**
    * `'local-only'` blocks http(s) and ws(s) requests to any host other than loopback (`localhost`, `127.x.x.x`,
    * `[::1]`) and the target's own host: the page's requests and every redirect hop, its WebSockets and
-   * `WebSocketStream`s, the http(s) requests of its frames and its dedicated and nested workers, and of shared workers
-   * that start during the capture; url mode also turns service workers off. `{ allow }` also lets through requests to
+   * `WebSocketStream`s, the http(s) requests of its frames (cross-origin ones too, also when the browser runs them in a
+   * process of their own) and its dedicated and nested workers, and of shared workers that start during the capture; url mode also turns service workers off. `{ allow }` also lets through requests to
    * the hosts and paths it lists. Not covered: workers' WebSockets and `WebSocketStream`s, popups (not guaranteed),
    * workers whose script is not an http(s) URL (`blob:`, `data:`, `file:`, an app's own protocol), WebRTC,
    * WebTransport and the browser's own DNS prefetching; in cdp mode also the app's other windows, anything already
