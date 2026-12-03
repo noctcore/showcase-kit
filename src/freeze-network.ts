@@ -192,8 +192,11 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
   const sessions = new Set<string>();
   /** Set once `undo` starts: a frame that attaches from then on is let go instead of held. */
   let closing = false;
-  /** Targets the kit could not hold, each as `<kind> <url> (<reason>)`. */
-  const unheld: string[] = [];
+  /**
+   * Targets the kit could not hold, each as `<kind> <url> (<reason>)`, once: a frame the app loads again (a reload
+   * in cdp mode) is a new target with the same URL.
+   */
+  const unheld = new Set<string>();
   const work = new Set<Promise<void>>();
   const track = (job: Promise<void>): Promise<void> => {
     const done = job.catch(() => {}).finally(() => work.delete(done));
@@ -252,7 +255,8 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
       if (url === undefined || closing) return;
       const kind = info.type === 'iframe' ? 'frame' : info.type === 'shared_worker' ? 'shared worker' : info.openerId === undefined ? 'page' : 'popup';
       const entry = `${kind} ${url} (${(error as Error).message})`;
-      unheld.push(entry);
+      if (unheld.has(entry)) return;
+      unheld.add(entry);
       log.warn(`  freeze.network could not hold the ${entry}; it runs with the network open, so no shot is taken from now on.`);
     });
     return job;
@@ -363,9 +367,9 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     }
   };
   const check = (): void => {
-    if (unheld.length === 0) return;
+    if (unheld.size === 0) return;
     throw new ShowcaseError(
-      `freeze.network could not hold the ${unheld.join('; the ')}, so it ran with the network open; no shot is taken after that. Run the capture again.`,
+      `freeze.network could not hold the ${[...unheld].join('; the ')}, so it ran with the network open; no shot is taken after that. Run the capture again.`,
     );
   };
   try {

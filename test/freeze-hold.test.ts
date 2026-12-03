@@ -171,7 +171,7 @@ describe('freeze.network reports a target it could not hold', () => {
         shots: [{ id: 'page', delayMs: 300 }],
         freeze: { network: 'local-only' },
       });
-      await expect(capture(config)).rejects.toThrow(/freeze\.network could not hold the frame http:\/\/localhost:\d+\/frame/);
+      await expect(capture(config)).rejects.toThrow(/freeze\.network could not hold the frame http:\/\/localhost:\d+\/frame \(Fetch\.enable: injected failure\), so/);
       // The frame was resumed, not left paused: the app's page and its frame still answer.
       const frame = app.frames().find(candidate => candidate.url().endsWith('/frame'));
       expect(await frame?.evaluate(() => document.title)).toBe('/frame');
