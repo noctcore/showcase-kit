@@ -1,5 +1,19 @@
 # @noctcore/showcase-kit
 
+## 0.4.1
+
+### Patch Changes
+
+- [#63](https://github.com/noctcore/showcase-kit/pull/63) [`852aa41`](https://github.com/noctcore/showcase-kit/commit/852aa41a1784f68e4b8bcba9b9c2ca635175ccb4) Thanks [@Shironex](https://github.com/Shironex)! - `freeze.network` now holds a cross-origin frame that the browser runs in a process of its own. Full Chromium (`browser: { channel: 'chromium' }`) isolates a cross-site frame that way, and Chrome, Edge and Electron are expected to (tested on full Chromium only). Before this fix, the kit never attached to such a frame, so its redirect hops and the requests of its workers could reach other hosts during a capture in url and cdp mode. Playwright's default headless shell runs the frame in the page's process and was already covered. The kit now attaches to each held page's out-of-process frames and holds them like the page, and the freeze tests run on both the headless shell and full Chromium, with a popup on full Chromium and a frame on a third site inside the cross-origin frame. An Electron `<webview>` guest page is a target of another type and stays a documented gap.
+  
+  When the kit lets go of an attached app (cdp mode), each step (removing the routes, letting go of `freeze.network`, clearing the viewport override and emulated media, detaching) now gives up after 15 s with a warning that names it, so a stuck step cannot block the capture.
+  
+  In url mode the kit now brings the page to the front before each screenshot. Once a page has opened a popup, full Chromium on Linux could stop drawing it (seen with the Chromium builds of Playwright 1.54 to 1.58), and the screenshot then timed out. With `browser.headless: false` this brings the window to the front on every shot, and a page that was hidden gets a `visibilitychange` before it is captured.
+
+- [#62](https://github.com/noctcore/showcase-kit/pull/62) [`484d162`](https://github.com/noctcore/showcase-kit/commit/484d162ebf04e9b536ea436735849a454a375957) Thanks [@Shironex](https://github.com/Shironex)! - A capture whose page never fires `load` because it opened a popup while a cross-site frame was still loading now fails with a message that says so instead of a bare Playwright timeout, with the timeout kept as the error's `cause`. The hang is in Chromium's headless shell, the build Playwright launches by default: while any automation client is attached it can keep such a frame from finishing ([Chromium issue 581925564](https://issues.chromium.org/issues/581925564), [Playwright issue 43629](https://github.com/microsoft/playwright/issues/43629)). It was seen with the headless shells of Chromium 145 and later, not with the Chromium 139 one Playwright 1.54 downloads, and full Chromium was not seen to hang in 22 runs (Chrome and Edge are expected to behave the same, not tested). The message names the popup and the frame; when the kit launched the default headless shell it also names this cause and suggests `browser: { channel: 'chromium' }`, and mentions `timeouts.readyMs` for a frame that is only slow. The [web apps guide](https://noctcore.github.io/showcase-kit/guides/web-apps/#known-limits) documents the limit, and that `freeze.network` does not yet hold every request of a cross-site frame in full Chromium (and, expected but not tested, Chrome or Edge).
+  
+  Docs fixes: the reserved `shots[].viewport` and `shots[].colorScheme` entries say plainly that tty and image mode already refuse them as wrong-mode keys; the API page says `ResolvedTtyConfig.terminal` is typed with the experimental `ResolvedTerminalOptions`; the terminal guide warns that an app that clears and redraws on a short timer can be shot blank on Windows ConPTY at the settle cap; the frames guide describes `geometricPrecision` as unhinted subpixel advances, kerning and ligatures.
+
 ## 0.4.0
 
 ### Minor Changes
