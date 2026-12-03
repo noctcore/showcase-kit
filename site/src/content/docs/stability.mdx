@@ -1,0 +1,86 @@
+---
+title: Stability and support
+description: What showcase-kit promises from 1.0, what it does not, how deprecations work, and which Node, Playwright and operating system versions are supported.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+This page says what you can rely on when you upgrade showcase-kit, and what is tested. It follows
+[semantic versioning](https://semver.org). The package is at 0.x today, so the first section says how
+that differs from 1.0.
+
+## The road to 1.0
+
+Until 1.0, a minor version may contain a breaking change. Every one is called out in the
+[changelog](/showcase-kit/changelog/) with a line saying how to migrate.
+
+The plan is one more 0.x minor that carries image mode, `freeze` and the fixes found while preparing 1.0,
+then 1.0 after a soak of two to four weeks in which that minor is used on real projects. The default
+output changes once on the way, in that minor: frame titles, the hero banner and the portfolio export use
+a bundled UI font, so the same config draws the same text on every machine. From 1.0 the rules below apply.
+
+## What 1.0 promises
+
+From 1.0, a breaking change to any of these needs a new major version:
+
+- **The CLI.** The `showcase` commands, their options and their exit codes.
+- **The config.** The keys of `showcase.config`, what each one means, its default and what validation
+  accepts. The kit rejects unknown keys, so a new key is a minor version, never a patch.
+- **The programmatic API.** The functions and types the package exports from its entry point
+  ([Programmatic API](/showcase-kit/reference/api/)), their signatures and their behavior.
+- **The file layout.** Where files land under `outputs` and the shape of the portfolio gallery JSON.
+
+These additions are minor versions, because a config that worked keeps working:
+
+- a new `target.mode`, config key, CLI command or option, export or window style;
+- a new accepted value for an existing key.
+
+<Aside type="caution" title="The terminal engine is experimental">
+  The terminal engine (`openTtySession`, `renderTtyScreen`, `parseKeys` and the theme constants) is
+  exported so you can build your own capture on it, but it is marked experimental. It may change in a
+  minor version.
+</Aside>
+
+## What it does not promise
+
+- **Output bytes.** The pixels of a PNG, the bytes of a WebP or GIF and the markup of a banner are not part
+  of the promise. A new Chromium, Playwright, `sharp` or font can change them. A change to the default look
+  of the output (a frame, a color, a font) is a minor version with a note in the changelog. The kit keeps
+  captures repeatable on one machine with the same versions, run after run. It does not promise the same
+  bytes across versions of the kit or across machines.
+- **Internals.** Anything not documented: the layout of `dist/`, modules that are not exported, and the
+  text of log lines and warnings. Check the exit code, not the output.
+- **Your app.** What the kit captures is what your app draws.
+
+## Deprecation
+
+A feature is removed in two steps:
+
+1. A minor version deprecates it. The kit prints a warning that names the replacement when the deprecated
+   config key, option or export is used, and the changelog says so.
+2. A later major version removes it. Nothing is removed in a minor or a patch.
+
+A security fix is the exception: it may change a behavior in any release, with a note in the changelog.
+
+## Support
+
+| | Supported | Tested in CI |
+| --- | --- | --- |
+| Node | 22 or newer. A `showcase.config.ts` needs 22.18 or newer, because Node imports it with its built-in type stripping; `.mjs` configs work on any Node 22. | Node 22 |
+| Operating system | Linux, macOS and Windows | Ubuntu 24.04, macOS and Windows (the latest runner images) |
+| Playwright | 1.54.0 or newer, with no upper limit | The 1.54.0 floor, the latest release and the version in the lockfile |
+| Browser | Chromium only. That includes `browser.channel` set to `chrome` or `msedge`, and an Electron or WebView2 app over CDP. Firefox and WebKit are not supported. | Playwright's Chromium |
+| Terminal capture | `@lydell/node-pty` 1.2.0-beta.15 or newer, or `node-pty` 1.1.0 or newer, run under Node (not under the Bun runtime) | `@lydell/node-pty` in the test suite, `node-pty` 1.1.0 in a capture on all three systems |
+| MP4 output | `ffmpeg` on the `PATH`, only when you ask for MP4 | Not tested in CI |
+
+The kit runs under Node and you can install it with any package manager; Bun is only the toolchain this
+repository builds with.
+
+**Playwright has no upper limit.** The peer range is a floor, so the kit works with the Playwright your
+project already has. The suite also runs against the newest release (the newest one more than seven days
+old), so a release that breaks the kit shows up in CI. If one breaks it for you first, pin the previous
+Playwright in your project and open an issue.
+
+**The Playwright floor rises in a minor** (a major from 1.0) when the kit starts to use an API that older
+versions lack, and the changelog says so. The floor is the lowest version that passes the suite, which is
+what the floor leg in CI checks on every change.

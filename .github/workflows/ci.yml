@@ -32,3 +32,74 @@ jobs:
       - run: bunx playwright install --with-deps chromium
       - run: bun run typecheck
       - run: bun run test
+
+  # The peer range claims every Playwright from the floor up with no cap, so the suite runs on both ends of it. The
+  # floor is read from package.json, so raising the peer range moves this leg with it. `latest` is the newest release
+  # the repo's seven day install gate (bunfig.toml) lets through. Chromium only, on Linux: what differs between
+  # Playwright versions is the API and the bundled Chromium, not the OS. The `build-test` job above stays on the
+  # version in the lockfile.
+  playwright-range:
+    name: tests on Playwright ${{ matrix.range }}
+    strategy:
+      fail-fast: false
+      matrix:
+        range: [floor, latest]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      - run: bun install --frozen-lockfile
+      - name: install the Playwright ${{ matrix.range }} version
+        run: |
+          if [ "${{ matrix.range }}" = floor ]; then
+            version=$(node -p "require('./package.json').peerDependencies.playwright.replace('>=', '')")
+          else
+            version=latest
+          fi
+          bun add --no-save "playwright@$version"
+          echo "Playwright $(node -p "require('playwright/package.json').version")" >> "$GITHUB_STEP_SUMMARY"
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run test
+
+  # The docs promise the official `node-pty` as well as `@lydell/node-pty`. The vitest suite always has the lydell
+  # package, so this leg swaps it for the peer floor of the official one and runs a real capture of a terminal app
+  # through the built package under Node (see test/fixtures/pty-smoke.mjs). Linux compiles the addon, Windows and
+  # macOS use its prebuilds; the prebuilt spawn helper loses its executable bit in the npm tarball.
+  node-pty:
+    name: official node-pty (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run build
+      - name: replace @lydell/node-pty with the official node-pty
+        run: |
+          version=$(node -p "require('./package.json').peerDependencies['node-pty'].replace('>=', '')")
+          npm install --prefix "$RUNNER_TEMP/official-pty" "node-pty@$version"
+          rm -rf node_modules/@lydell
+          cp -R "$RUNNER_TEMP/official-pty/node_modules/node-pty" node_modules/node-pty
+          chmod +x node_modules/node-pty/prebuilds/*/spawn-helper 2>/dev/null || true
+      - run: node test/fixtures/pty-smoke.mjs

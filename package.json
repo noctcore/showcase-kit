@@ -60,7 +60,7 @@
   "peerDependencies": {
     "@lydell/node-pty": ">=1.2.0-beta.15",
     "node-pty": ">=1.1.0",
-    "playwright": ">=1.50.0"
+    "playwright": ">=1.54.0"
   },
   "peerDependenciesMeta": {
     "@lydell/node-pty": {

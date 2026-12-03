@@ -38,6 +38,7 @@ export const PAGE_ROUTES: readonly string[] = [
   'reference/config/',
   'reference/cli/',
   'reference/api/',
+  'stability/',
   'changelog/',
 ];
 

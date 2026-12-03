@@ -90,3 +90,6 @@ entry that credits you unless you ask otherwise, and the details published once 
 ## Supported versions
 
 Only the latest release. The package is `0.x`; fixes ship forward, never as a backport.
+
+The [stability and support policy](https://noctcore.github.io/showcase-kit/stability/) says what 1.0 promises and
+which Node, Playwright and operating system versions are tested.
