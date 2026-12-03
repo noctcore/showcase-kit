@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { join } from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type Frame, type Page } from 'playwright';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { capture } from '../src/capture.js';
@@ -191,13 +191,19 @@ onconnect = event => {
 `;
 
 /** A frame page that fetches the other host directly and through a redirect, and may start a worker. */
-function startedPage(tag: string, worker: boolean): string {
-  return `<!doctype html><title>${tag}</title><script>
+function startedPage(tag: string, worker: boolean, nestFrame = false): string {
+  return `<!doctype html><title>${tag}</title><body><script>
 const ext = new URLSearchParams(location.search).get('ext');
 fetch(ext + '/direct-${tag}').catch(() => {});
 fetch('/redirect?ext=' + encodeURIComponent(ext) + '&via=${tag}').catch(() => {});
 ${worker ? "new Worker('/frame-worker.js?ext=' + encodeURIComponent(ext));" : ''}
-</script>`;
+${
+  nestFrame
+    ? `const nested = new URLSearchParams(location.search).get('nested');
+if (nested) document.body.append(Object.assign(document.createElement('iframe'), { src: nested + '/nested-frame?ext=' + encodeURIComponent(ext) }));`
+    : ''
+}
+</script></body>`;
 }
 
 const FRAME_WORKER = `${PROBE}
@@ -212,7 +218,11 @@ const WORKERS: Record<string, string> = {
   '/frame-worker.js': FRAME_WORKER,
 };
 
-const PAGES: Record<string, string> = { '/frame': startedPage('frame', true), '/popup': startedPage('popup', true) };
+const PAGES: Record<string, string> = {
+  '/frame': startedPage('frame', true, true),
+  '/nested-frame': startedPage('nested-frame', false),
+  '/popup': startedPage('popup', true),
+};
 
 /** What the workers reach on the other host when nothing stops them. */
 const WORKER_PATHS = ['/direct-worker', '/redirected-worker', '/direct-nested', '/redirected-nested', '/direct-shared', '/redirected-shared'];
@@ -220,7 +230,15 @@ const WORKER_PATHS = ['/direct-worker', '/redirected-worker', '/direct-nested', 
 /** What the cross-origin frame and its worker reach on the other host when nothing stops them. */
 /** WebSocketStreams the page opens: directly, through `prototype.constructor` and from a fresh frame's realm. */
 const STREAM_PATHS = ['/ws-stream', '/ws-stream-ctor', '/ws-stream-frame'];
-const STARTED_PATHS = ['/direct-frame', '/redirected-frame', '/direct-frame-worker', '/redirected-frame-worker'];
+const STARTED_PATHS = [
+  '/direct-frame',
+  '/redirected-frame',
+  '/direct-frame-worker',
+  '/redirected-frame-worker',
+  // A frame on a third site inside the cross-origin frame.
+  '/direct-nested-frame',
+  '/redirected-nested-frame',
+];
 /** What the popup (`?popup`) reaches on the other host when nothing stops it; its worker shares the frame's script. */
 const POPUP_PATHS = ['/direct-popup', '/redirected-popup'];
 
@@ -228,6 +246,11 @@ interface FreezeServer {
   url: string;
   /** The same server under a host name that is not loopback, for the page's `?ext=`. */
   ext: string;
+  /**
+   * The page's query: `?ext=` and `&nested=`, the same server on `[::1]`, a third site (loopback, so never blocked)
+   * for a frame inside the cross-origin frame.
+   */
+  query: string;
   /** Requests to the other host since the last reset, by path (and the service worker script). */
   hits: Map<string, number>;
   close(): Promise<void>;
@@ -293,15 +316,27 @@ async function serveFreezeFixture(): Promise<FreezeServer> {
   });
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
   const { port } = server.address() as AddressInfo;
+  // The same pages on [::1], another site than both 127.0.0.1 and localhost.
+  const nested: Server = createServer((request, response) => server.emit('request', request, response));
+  nested.on('connection', socket => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => socket.destroy());
+  });
+  await new Promise<void>(done => nested.listen(0, '::1', done));
+  const nestedPort = (nested.address() as AddressInfo).port;
+  const ext = `http://${EXTERNAL}:${String(port)}`;
   return {
     url: `http://127.0.0.1:${String(port)}/`,
-    ext: `http://${EXTERNAL}:${String(port)}`,
+    ext,
+    query: `?ext=${encodeURIComponent(ext)}&nested=${encodeURIComponent(`http://[::1]:${String(nestedPort)}`)}`,
     hits,
     close: () =>
       new Promise<void>(done => {
         for (const socket of sockets) socket.destroy();
         server.closeAllConnections();
-        server.close(() => done());
+        nested.closeAllConnections();
+        nested.close(() => server.close(() => done()));
       }),
   };
 }
@@ -361,22 +396,41 @@ type WorkerKind = 'dedicated' | 'shared';
 
 /** Ask one of the page's workers to open a WebSocket and fetch a URL. */
 async function probe(page: Page, worker: WorkerKind, request: ProbeRequest): Promise<ProbeResult> {
-  return page.evaluate(
-    async ([name, asked]) =>
-      (window as unknown as { probe: Record<WorkerKind, (r: ProbeRequest) => Promise<ProbeResult>> }).probe[name](asked),
-    [worker, request] as const,
+  return within(
+    `probe ${worker} ${JSON.stringify(request)}`,
+    page.evaluate(
+      async ([name, asked]) =>
+        (window as unknown as { probe: Record<WorkerKind, (r: ProbeRequest) => Promise<ProbeResult>> }).probe[name](asked),
+      [worker, request] as const,
+    ),
   );
 }
 
+/** `promise`, or a failure naming `step` after 15 s, so a stuck page fails the test at the step instead of timing it out. */
+async function within<T>(step: string, promise: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${step} did not finish within 15 s`)), 15_000);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** A fetch from the page itself. */
-async function pageFetch(page: Page, url: string): Promise<string> {
-  return page.evaluate(
-    async target =>
-      fetch(target).then(
-        response => `status ${String(response.status)}`,
-        () => 'failed',
-      ),
-    url,
+async function pageFetch(page: Page | Frame, url: string): Promise<string> {
+  return within(
+    `fetch ${url} from ${page.url()}`,
+    page.evaluate(
+      async target =>
+        fetch(target).then(
+          response => `status ${String(response.status)}`,
+          () => 'failed',
+        ),
+      url,
+    ),
   );
 }
 
@@ -413,7 +467,7 @@ describe.each(BUILDS)('freeze, url mode ($build)', ({ browser, popup }) => {
 
   function config(overrides: Partial<ShowcaseConfig>) {
     return fixtureConfig(tempDir(), {
-      target: { mode: 'url', url: `${server.url}?ext=${encodeURIComponent(server.ext)}${popup ? '&popup' : ''}` },
+      target: { mode: 'url', url: `${server.url}${server.query}${popup ? '&popup' : ''}` },
       browser,
       shots: [{ id: 'page', delayMs: 300 }],
       ...overrides,
@@ -522,7 +576,7 @@ describe.each(BUILDS)('freeze, cdp mode ($build)', ({ browser: build }) => {
     // Stands in for an Electron app the kit attaches to, already running before the capture.
     browser = await chromium.launch({ ...build, args: [`--remote-debugging-port=${String(port)}`, ...build.args] });
     app = await browser.newPage({ viewport: { width: 900, height: 700 } });
-    pageUrl = `${server.url}?ext=${encodeURIComponent(server.ext)}`;
+    pageUrl = `${server.url}${server.query}`;
     await app.goto(pageUrl);
     // Let the page's own first load finish reaching the other host before the test counts requests.
     await app.locator('#late[src]').waitFor({ state: 'attached' });
@@ -552,6 +606,12 @@ describe.each(BUILDS)('freeze, cdp mode ($build)', ({ browser: build }) => {
     const shared = targetInfos.filter(info => info.type === 'shared_worker');
     expect(shared.length).toBeGreaterThan(1);
     for (const info of shared) expect(info.attached, info.url).toBe(false);
+    // The cross-origin frame (out of process on full Chromium) and the frame inside it reach the other host again too.
+    for (const path of ['/frame?', '/nested-frame?']) {
+      const frame = app.frames().find(candidate => candidate.url().includes(path));
+      expect(frame, path).toBeDefined();
+      expect(await pageFetch(frame!, `${server.ext}/after${path.slice(0, -1)}`), path).toBe('status 200');
+    }
     for (const page of [app, other]) {
       expect(await pageFetch(page, `${server.ext}/after-page`)).toBe('status 200');
       expect(await probe(page, 'dedicated', { url: `${server.ext}/after-dedicated` })).toEqual({ fetched: 'status 200' });

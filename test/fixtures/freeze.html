@@ -71,7 +71,9 @@
         // ever loading under automation (showcase-kit #45), so only the full Chromium tests ask for it.
         if (win === 'main') {
           const frame = document.createElement('iframe');
-          frame.src = `http://localhost:${location.port}/frame?ext=${back}`;
+          // `?nested=` names a third site, which the frame embeds in a frame of its own.
+          const nested = new URLSearchParams(location.search).get('nested') ?? '';
+          frame.src = `http://localhost:${location.port}/frame?ext=${back}&nested=${encodeURIComponent(nested)}`;
           frame.style.display = 'none';
           document.body.append(frame);
           if (new URLSearchParams(location.search).has('popup')) {
