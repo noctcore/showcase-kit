@@ -240,21 +240,25 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     }
   };
   /**
-   * After a target could not be held: the URL it runs, or `undefined` when it is gone anyway (its session detached, or
-   * the browser has no target with that id: closed, or a frame that navigated away), so nothing ran unheld. A frame or
-   * popup attaches before its first navigation, so the kit asks for a while until the URL is known. Any other answer
-   * fails closed: a target the browser does not answer for, or answers with another error for, counts as running.
+   * After a target could not be held: the URL it runs, or `undefined` when it was gone before it ran. Only the first
+   * answer decides that: its query is sent before the target is resumed, so a detached session or "No target with
+   * given id" then means nothing ran unheld. A frame or popup attaches before its first navigation, so the kit asks
+   * again for a while until the URL is known; once the target has been resumed, it ran, so a target that goes away
+   * after that is still reported, named by its last known URL or its id. Any other answer fails closed.
    */
   const runningUrl = async (sessionId: string, targetId: string): Promise<string | undefined> => {
     let url = '';
     for (let attempt = 0; attempt < URL_ATTEMPTS && (url === '' || url === 'about:blank'); attempt++) {
       if (attempt > 0) await new Promise(resolve => setTimeout(resolve, URL_WAIT_MS));
-      if (!sessions.has(sessionId)) return undefined;
+      if (!sessions.has(sessionId)) {
+        if (attempt === 0) return undefined;
+        break;
+      }
       try {
         const { targetInfo } = (await send('Target.getTargetInfo', { targetId })) as { targetInfo?: { url?: string } };
-        url = targetInfo?.url ?? '';
+        url = targetInfo?.url || url;
       } catch (error) {
-        if (/No target with given id/i.test((error as Error).message)) return undefined;
+        if (attempt === 0 && /No target with given id/i.test((error as Error).message)) return undefined;
         break;
       }
     }
