@@ -43,7 +43,7 @@ updates:
     # excluded packages arrive alone even for a minor or patch update:
     # - playwright: the exact devDependency pin decides which Chromium the tests
     #   download, and Chromium renders every frame, hero and terminal screen.
-    #   Bumping it never touches the `>=1.50.0` peer range users see.
+    #   Bumping it never touches the `>=1.54.0` peer range users see.
     # - @lydell/node-pty: an exact pin on a prerelease with native prebuilds
     #   for three platforms; the peer range starts at the version the tty tests
     #   ran against. Each new beta needs its own Linux and Windows CI run.
