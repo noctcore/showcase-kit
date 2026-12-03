@@ -2,7 +2,7 @@
 <!--
   The page for the freeze tests, and the one fixture that is not deterministic on purpose: it shows the clock, a
   relative date, a random id, the time zone and the user agent, and loads an image, a font, a WebSocket, a
-  dedicated, a nested and a shared worker and a service worker from another host (`?ext=<origin>`, which the test maps to its own server). `freeze` has to make it repeatable.
+  dedicated, a nested and a shared worker, a cross-origin frame, a popup (with `?popup`) and a service worker from another host (`?ext=<origin>`, which the test maps to its own server). `freeze` has to make it repeatable.
 -->
 <html lang="en">
   <head>
@@ -66,12 +66,17 @@
           });
         window.probe = { dedicated: request => ask(dedicated, request), shared: request => ask(shared.port, request) };
         // A cross-origin frame (localhost is another site than 127.0.0.1) that starts a worker; both fetch the other
-        // host directly and through a redirect. Only the main window starts it.
+        // host directly and through a redirect. Only the main window starts it. With `?popup`, it also opens a popup on
+        // the frame's site that does the same, in the same task: Chromium's headless shell can then keep the frame from
+        // ever loading under automation (showcase-kit #45), so only the full Chromium tests ask for it.
         if (win === 'main') {
           const frame = document.createElement('iframe');
           frame.src = `http://localhost:${location.port}/frame?ext=${back}`;
           frame.style.display = 'none';
           document.body.append(frame);
+          if (new URLSearchParams(location.search).has('popup')) {
+            window.open(`http://localhost:${location.port}/popup?ext=${back}`, 'freeze-popup');
+          }
         }
         // WebSocketStream, which `routeWebSocket` does not see.
         if (window.WebSocketStream) {

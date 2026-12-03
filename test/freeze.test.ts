@@ -212,7 +212,7 @@ const WORKERS: Record<string, string> = {
   '/frame-worker.js': FRAME_WORKER,
 };
 
-const PAGES: Record<string, string> = { '/frame': startedPage('frame', true) };
+const PAGES: Record<string, string> = { '/frame': startedPage('frame', true), '/popup': startedPage('popup', true) };
 
 /** What the workers reach on the other host when nothing stops them. */
 const WORKER_PATHS = ['/direct-worker', '/redirected-worker', '/direct-nested', '/redirected-nested', '/direct-shared', '/redirected-shared'];
@@ -221,6 +221,8 @@ const WORKER_PATHS = ['/direct-worker', '/redirected-worker', '/direct-nested', 
 /** WebSocketStreams the page opens: directly, through `prototype.constructor` and from a fresh frame's realm. */
 const STREAM_PATHS = ['/ws-stream', '/ws-stream-ctor', '/ws-stream-frame'];
 const STARTED_PATHS = ['/direct-frame', '/redirected-frame', '/direct-frame-worker', '/redirected-frame-worker'];
+/** What the popup (`?popup`) reaches on the other host when nothing stops it; its worker shares the frame's script. */
+const POPUP_PATHS = ['/direct-popup', '/redirected-popup'];
 
 interface FreezeServer {
   url: string;
@@ -316,6 +318,16 @@ const FROZEN = {
 
 const BROWSER = { args: [`--host-resolver-rules=MAP ${EXTERNAL} 127.0.0.1`] };
 
+/**
+ * The two builds the freeze tests run on. The headless shell, Playwright's default, runs a cross-origin frame in the
+ * page's process; full Chromium (like Chrome, Edge and Electron) isolates it in a process and target of its own, which
+ * the kit has to hold separately. Only full Chromium opens the popup: the headless shell can hang on it (#45).
+ */
+const BUILDS = [
+  { build: 'headless shell', browser: BROWSER, popup: false },
+  { build: 'full Chromium', browser: { ...BROWSER, channel: 'chromium' }, popup: true },
+];
+
 function sha(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
@@ -387,7 +399,7 @@ async function expectWorkersBlocked(page: Page, server: FreezeServer): Promise<v
   }
 }
 
-describe('freeze, url mode', () => {
+describe.each(BUILDS)('freeze, url mode ($build)', ({ browser, popup }) => {
   let server: FreezeServer;
   beforeAll(async () => {
     server = await serveFreezeFixture();
@@ -401,8 +413,8 @@ describe('freeze, url mode', () => {
 
   function config(overrides: Partial<ShowcaseConfig>) {
     return fixtureConfig(tempDir(), {
-      target: { mode: 'url', url: `${server.url}?ext=${encodeURIComponent(server.ext)}` },
-      browser: BROWSER,
+      target: { mode: 'url', url: `${server.url}?ext=${encodeURIComponent(server.ext)}${popup ? '&popup' : ''}` },
+      browser,
       shots: [{ id: 'page', delayMs: 300 }],
       ...overrides,
     });
@@ -417,7 +429,9 @@ describe('freeze, url mode', () => {
     expect(server.hits.get('/font.woff2')).toBeGreaterThan(0);
     expect(server.hits.get('/redirected-fetch')).toBeGreaterThan(0);
     expect(server.hits.get('/redirected-image')).toBeGreaterThan(0);
-    for (const path of [...WORKER_PATHS, ...STARTED_PATHS, ...STREAM_PATHS]) expect(server.hits.get(path), path).toBeGreaterThan(0);
+    for (const path of [...WORKER_PATHS, ...STARTED_PATHS, ...STREAM_PATHS, ...(popup ? POPUP_PATHS : [])]) {
+      expect(server.hits.get(path), path).toBeGreaterThan(0);
+    }
   });
 
   it('with freeze, two runs give identical PNGs and nothing reaches the other host', async () => {
@@ -492,7 +506,7 @@ describe('freeze, url mode', () => {
   });
 });
 
-describe('freeze, cdp mode', () => {
+describe.each(BUILDS)('freeze, cdp mode ($build)', ({ browser: build }) => {
   let server: FreezeServer;
   let browser: Browser;
   let cdpUrl: string;
@@ -506,7 +520,7 @@ describe('freeze, cdp mode', () => {
     const port = await freePort();
     cdpUrl = `http://127.0.0.1:${String(port)}`;
     // Stands in for an Electron app the kit attaches to, already running before the capture.
-    browser = await chromium.launch({ args: [`--remote-debugging-port=${String(port)}`, ...BROWSER.args] });
+    browser = await chromium.launch({ ...build, args: [`--remote-debugging-port=${String(port)}`, ...build.args] });
     app = await browser.newPage({ viewport: { width: 900, height: 700 } });
     pageUrl = `${server.url}?ext=${encodeURIComponent(server.ext)}`;
     await app.goto(pageUrl);
