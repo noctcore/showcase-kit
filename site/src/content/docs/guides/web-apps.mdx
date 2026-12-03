@@ -246,8 +246,10 @@ freeze: {
   When the kit cannot hold a page, popup, frame or shared worker it should hold (the browser refuses
   or does not answer in time), it still lets that target run, so the app does not hang, but the
   capture fails: the kit warns at once with the target's URL, takes no shot from then on, and
-  removes an image taken while it happened. A target that is already gone when the kit checks is
-  not reported. The page itself is held before it loads anything, so that case fails before the
+  removes an image taken while it happened. After the last shot of each language it waits for
+  every hold still in flight, so a hold that fails near the end fails the capture too and removes
+  that language's images. A target the browser no longer has when the kit checks is not reported;
+  any other answer counts as running. The page itself is held before it loads anything, so that case fails before the
   first request.
 - **`{ allow: [...] }`** lets requests through that match one of its URLs as well:
   `allow: ['https://fonts.gstatic.com', 'https://cdn.example.com/assets']`. A request matches when its
