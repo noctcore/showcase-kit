@@ -12,14 +12,16 @@ import { fixtureConfig, freePort, tempDir } from './helpers.js';
 // failure is injected under the kit's own DevTools connection: `Fetch.enable` on the chosen kind of target answers with
 // an error, as a command timeout or a target that went away would.
 
-type Kind = 'page' | 'popup' | 'frame';
+type Kind = 'page' | 'popup' | 'frame' | 'shared worker';
 
-const inject = vi.hoisted(() => ({ fail: undefined as Kind | undefined, failed: [] as Kind[] }));
+/** Which kind of target fails, and after how long its `Fetch.enable` answers (0: at once). */
+const inject = vi.hoisted(() => ({ fail: undefined as Kind | undefined, failed: [] as Kind[], delayMs: 0 }));
 
 /** The kind of target an attach event names, as the kit reports it. */
 function kindOf(info: { type: string; openerId?: string }): Kind | undefined {
   if (info.type === 'iframe') return 'frame';
   if (info.type === 'page') return info.openerId === undefined ? 'page' : 'popup';
+  if (info.type === 'shared_worker') return 'shared worker';
   return undefined;
 }
 
@@ -43,23 +45,35 @@ class FailingSocket extends WebSocket {
     if (command.method === 'Fetch.enable' && kind !== undefined && kind === inject.fail) {
       inject.failed.push(kind);
       const reply = JSON.stringify({ id: command.id, error: { message: 'injected failure' } });
-      setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: reply })), 0);
+      setTimeout(() => this.dispatchEvent(new MessageEvent('message', { data: reply })), inject.delayMs);
       return;
     }
     super.send(data);
   }
 }
 
-/** The page opens a cross-site frame (its own target on full Chromium) and, with `?popup`, a popup on that site. */
+/**
+ * The page opens a cross-site frame (its own target on full Chromium): at once, or with `?late` only after `load`, so
+ * the capture goes on while the frame's hold is still in flight. `?popup` also opens a popup on that site, `?shared`
+ * starts a shared worker.
+ */
 const PAGE = `<!doctype html><title>hold</title><body style="background:#123"><script>
 const other = 'http://localhost:' + location.port;
-document.body.append(Object.assign(document.createElement('iframe'), { src: other + '/frame' }));
-if (new URLSearchParams(location.search).has('popup')) window.open(other + '/popup');
+const query = new URLSearchParams(location.search);
+const frame = () => document.body.append(Object.assign(document.createElement('iframe'), { src: other + '/frame' }));
+if (query.has('late')) addEventListener('load', () => setTimeout(frame, 0));
+else frame();
+if (query.has('popup')) window.open(other + '/popup');
+if (query.has('shared')) new SharedWorker('/shared.js');
 </script></body>`;
 
 async function serve(): Promise<{ url: string; close: () => Promise<void> }> {
   const server: Server = createServer((request, response) => {
     const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1');
+    if (pathname === '/shared.js') {
+      response.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' }).end('onconnect = () => {};');
+      return;
+    }
     const body = pathname === '/' ? PAGE : `<!doctype html><title>${pathname}</title><body>${pathname}</body>`;
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(body);
   });
@@ -92,19 +106,21 @@ describe('freeze.network reports a target it could not hold', () => {
   beforeEach(() => {
     inject.fail = undefined;
     inject.failed.length = 0;
+    inject.delayMs = 0;
     warn = vi.spyOn(console, 'warn');
   });
   afterEach(() => {
     warn.mockRestore();
   });
 
-  function urlConfig(popup: boolean): ShowcaseConfig & { root: string } {
+  function urlConfig(popup: boolean | string): ShowcaseConfig & { root: string } {
+    const query = typeof popup === 'string' ? popup : popup ? '?popup' : '';
     const root = tempDir();
     return {
       root,
       name: 'Hold',
       ready: undefined,
-      target: { mode: 'url', url: `${server.url}${popup ? '?popup' : ''}` },
+      target: { mode: 'url', url: `${server.url}${query}` },
       browser: FULL,
       viewport: { width: 320, height: 200 },
       shots: [{ id: 'page', delayMs: 300 }],
@@ -140,6 +156,22 @@ describe('freeze.network reports a target it could not hold', () => {
     inject.fail = 'popup';
     await expect(capture(resolved(urlConfig(true)))).rejects.toThrow(/freeze\.network could not hold the popup http:\/\/localhost:\d+\/popup/);
     expect(warned()).toMatch(/could not hold the popup http:\/\/localhost:\d+\/popup/);
+  });
+
+  it('fails the capture when a shared worker could not be held, naming its URL', async () => {
+    inject.fail = 'shared worker';
+    await expect(capture(resolved(urlConfig('?shared')))).rejects.toThrow(/freeze\.network could not hold the shared worker http:\/\/127\.0\.0\.1:\d+\/shared\.js/);
+    expect(inject.failed).toEqual(['shared worker']);
+  });
+
+  it('fails the capture when a hold fails after the last shot, and removes the image', async () => {
+    // The frame starts after `load` and its hold answers with the failure only after the shot was taken: the last
+    // check, after every hold still in flight, still catches it.
+    inject.fail = 'frame';
+    inject.delayMs = 4_000;
+    const config = resolved({ ...urlConfig('?late'), timeouts: { networkIdleMs: 0 } });
+    await expect(capture(config)).rejects.toThrow(/freeze\.network could not hold the frame http:\/\/localhost:\d+\/frame \(Fetch\.enable: injected failure\), so/);
+    expect(existsSync(`${config.root}/showcase-out/raw/en/page.png`)).toBe(false);
   });
 
   it('fails the capture when the page could not be held, before it loads anything', async () => {
