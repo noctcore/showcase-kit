@@ -276,7 +276,7 @@ that language; an id or language the config does not know is an error rather tha
 
 ### A page that opens a popup never fires `load`
 
-A page that opens a popup (`window.open`) while a cross-origin frame is still loading can hang: the
+A page that opens a popup (`window.open`) while a cross-site frame is still loading can hang: the
 frame never finishes, so the page never fires `load` and the capture would time out. The cause is in
 Chromium's headless shell, the build Playwright launches by default: while any automation client is
 attached, it can keep such a frame from finishing
@@ -287,17 +287,21 @@ on the next.
 
 It was not seen with the Chromium 139 headless shell that Playwright 1.54 downloads, and it was seen
 with the headless shells of Chromium 145, 151 and 158 (Playwright 1.58, 1.62 and 1.65). Full
-Chromium does not hang.
+Chromium was not seen to hang in 22 runs (16 through Playwright, 6 over a bare DevTools client).
+Chrome and Edge are expected to behave like full Chromium; that is not tested.
 
 When it happens, the kit does not stop at a bare timeout: it fails with a message that names the
-popup, the frame that never finished and this cause. What to do:
+popup and the frame that never finished. When the kit launched the default headless shell, the
+message also names this cause; with another build it only says what it saw. A frame from the same
+site (`app.example.com` and `cdn.example.com`) does not count, and neither does a frame whose state
+the kit cannot read. What to do:
 
 - Launch full Chromium instead of the headless shell: `browser: { channel: 'chromium' }`.
   `npx playwright install chromium` installs both. Full Chromium runs a cross-site frame in a
   process and target of its own, and `freeze.network` does not hold those yet: the frame's redirect
   hops and its workers' requests can reach other hosts
-  ([showcase-kit issue 61](https://github.com/noctcore/showcase-kit/issues/61)). The same is true
-  today for `channel: 'chrome'` and `'msedge'`.
+  ([showcase-kit issue 61](https://github.com/noctcore/showcase-kit/issues/61)). The same is
+  expected, not tested, for `channel: 'chrome'` and `'msedge'`.
 - Or keep the page from opening the popup during captures, for example behind your fixture mode's
   query flag or `localStorage` key.
 - If the frame is only slow, raise `timeouts.readyMs` (or `timeouts.shotMs` for a shot's own
