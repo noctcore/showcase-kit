@@ -72,6 +72,35 @@ async function playwrightScreenshot(page: Page, path: string): Promise<void> {
   await page.screenshot({ path, type: 'png', animations: 'disabled', caret: 'hide', scale: 'device' });
 }
 
+/**
+ * The screenshot when `target.waitUntil` is not `load`: Chromium's own capture, as cdp mode takes it. Playwright's
+ * screenshot waits for the page's fonts, and in older Chromiums (Playwright 1.54 and 1.58, not 1.65) `document.fonts.ready` does not settle until the
+ * page fires `load`, so on a page whose `load` never comes it would wait for exactly what `waitUntil` skipped.
+ */
+function cdpScreenshot(config: ResolvedWebConfig): Session['screenshot'] {
+  return (page, path) => cdpViewportShot(page, path, config);
+}
+
+async function cdpViewportShot(page: Page, path: string, config: ResolvedWebConfig): Promise<void> {
+  await page.bringToFront();
+  await freezeAnimations(page);
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    // A clip at the device scale (the page's own pixel ratio is the emulated one, but the capture ignores it), at the
+    // scroll position: a clip is in page coordinates, so without the visual viewport's offset a scrolled page is shifted.
+    const { cssVisualViewport } = await cdp.send('Page.getLayoutMetrics');
+    const { width, height } = config.viewport;
+    const clip = { x: cssVisualViewport.pageX, y: cssVisualViewport.pageY, width, height, scale: config.deviceScaleFactor };
+    const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip });
+    await writeFile(path, Buffer.from(data, 'base64'));
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+}
+
+/** How long `settle` waits for `document.fonts.ready` when the kit does not wait for `load`: see `cdpScreenshot`. */
+const FONTS_READY_MS = 3_000;
+
 /** Capture raw screenshots of every selected shot in every selected language. */
 export async function capture(config: ResolvedConfig, options: CaptureOptions = {}): Promise<CaptureResult> {
   if (isTtyConfig(config)) {
@@ -178,12 +207,12 @@ async function captureUrl(
         // Before the first request, so the kit intercepts the page, its frames and workers from the start.
         if (held) await held.hold(await targetIdOf(page));
         const { readyMs } = config.timeouts;
-        await waitForLoad(page, config, readyMs, () => page.goto(target.url, { waitUntil: 'load', timeout: readyMs }));
+        await waitForLoad(page, config, readyMs, () => page.goto(target.url, { waitUntil: config.target.waitUntil, timeout: readyMs }));
         await runSetup(config, page, context, lang);
         const session: Session = {
           config,
           resolveNav: goto => navUrl(goto, target.url),
-          screenshot: playwrightScreenshot,
+          screenshot: config.target.waitUntil === 'load' ? playwrightScreenshot : cdpScreenshot(config),
         };
         await shootAll(session, page, shots, lang, files, failures);
       } finally {
@@ -248,7 +277,7 @@ async function captureCdp(
           undoStorage = await freezeStorage(page, freeze, lang);
           if (needsReload(freeze, index === 0)) {
             const { readyMs } = config.timeouts;
-            await waitForLoad(page, config, readyMs, () => page.reload({ waitUntil: 'load', timeout: readyMs }));
+            await waitForLoad(page, config, readyMs, () => page.reload({ waitUntil: config.target.waitUntil, timeout: readyMs }));
           }
         }
         await runSetup(config, page, context, lang);
@@ -343,7 +372,7 @@ async function runSetup(config: ResolvedWebConfig, page: Page, context: BrowserC
   if (!config.setup) return;
   await config.setup({ page, context, lang, mode: config.target.mode, config });
   // Setup often reloads (to apply a language or seeded state); wait for the app again.
-  await page.waitForLoadState('load');
+  await page.waitForLoadState(config.target.waitUntil === 'load' ? 'load' : 'domcontentloaded');
   await waitReady(config, page);
 }
 
@@ -361,7 +390,7 @@ async function shootAll(
     let style: ElementHandle | undefined;
     try {
       const { shotMs } = config.timeouts;
-      if (await waitForLoad(page, config, shotMs, () => reloadForShot(page, config.freeze, shotMs))) await waitReady(config, page);
+      if (await waitForLoad(page, config, shotMs, () => reloadForShot(page, config.freeze, config.target.waitUntil, shotMs))) await waitReady(config, page);
       await navigate(session, page, shot);
       await parkPointer(page, config.freeze);
       style = await settle(config, page, shot);
@@ -416,7 +445,7 @@ async function navigate(session: Session, page: Page, shot: ResolvedWebShot): Pr
     click = nav.click;
   }
   if (goto !== undefined) {
-    await waitForLoad(page, config, timeout, () => page.goto(session.resolveNav(goto), { waitUntil: 'load', timeout }));
+    await waitForLoad(page, config, timeout, () => page.goto(session.resolveNav(goto), { waitUntil: config.target.waitUntil, timeout }));
     await waitReady(config, page);
   } else if (click !== undefined) {
     await page.locator(click).first().click({ timeout });
@@ -436,11 +465,18 @@ async function settle(config: ResolvedWebConfig, page: Page, shot: ResolvedWebSh
     });
   }
   const style = await page.addStyleTag({ content: DETERMINISM_CSS + (config.css ? `\n${config.css}` : '') });
-  await page.evaluate(async () => {
-    await document.fonts.ready;
+  const fontsMs = config.target.waitUntil === 'load' ? undefined : FONTS_READY_MS;
+  const fontsTimedOut = await page.evaluate(async fontsMs => {
+    // Without a bound unless the kit skipped `load`, where an older Chromium holds this until `load` (never, maybe).
+    const bound = fontsMs === undefined ? [] : [new Promise<boolean>(resolve => setTimeout(() => resolve(true), fontsMs))];
+    const timedOut = await Promise.race([document.fonts.ready.then(() => false), ...bound]);
     // Two frames: one for pending style changes to apply, one for them to paint.
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  });
+    return timedOut;
+  }, fontsMs);
+  if (fontsTimedOut) {
+    log.warn(`  ${shot.id}: web fonts did not finish loading within ${String(FONTS_READY_MS)}ms (the page has not fired load), so the shot may use fallback fonts`);
+  }
   if (shot.delayMs > 0) await page.waitForTimeout(shot.delayMs);
   return style;
 }

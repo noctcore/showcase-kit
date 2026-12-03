@@ -210,6 +210,16 @@ export interface UrlTarget {
    * @default `true`
    */
   reuseExisting?: boolean;
+  /**
+   * What a page load waits for before the kit goes on: the first load in url mode, the reload `freeze` needs in cdp mode,
+   * `freeze.reloadPerShot` and each shot's `nav` `goto`. `'load'` waits for the `load` event, `'domcontentloaded'` for the
+   * document to be parsed and `'commit'` only for the response to arrive. Pick an earlier event than `load` for a page whose
+   * `load` is late or never fires (a long-polling widget, a held third-party frame, a Chromium headless shell hang). The
+   * `ready` selector and a shot's `waitFor` still run after it, so with `'commit'` set `ready` to something the page
+   * renders. After `setup` the kit waits for `load` (`'domcontentloaded'` with either of the other two).
+   * @default `'load'`
+   */
+  waitUntil?: 'load' | 'domcontentloaded' | 'commit';
 }
 
 /** A running Chromium based app the kit attaches to over the DevTools Protocol. */
@@ -226,6 +236,16 @@ export interface CdpTarget {
    * @default the first page that is not a devtools page
    */
   pageMatch?: string | RegExp;
+  /**
+   * What a page load waits for before the kit goes on: the first load in url mode, the reload `freeze` needs in cdp mode,
+   * `freeze.reloadPerShot` and each shot's `nav` `goto`. `'load'` waits for the `load` event, `'domcontentloaded'` for the
+   * document to be parsed and `'commit'` only for the response to arrive. Pick an earlier event than `load` for a page whose
+   * `load` is late or never fires (a long-polling widget, a held third-party frame, a Chromium headless shell hang). The
+   * `ready` selector and a shot's `waitFor` still run after it, so with `'commit'` set `ready` to something the page
+   * renders. After `setup` the kit waits for `load` (`'domcontentloaded'` with either of the other two).
+   * @default `'load'`
+   */
+  waitUntil?: 'load' | 'domcontentloaded' | 'commit';
   /** Shell command that launches the app with remote debugging on. Omit if it is already running. */
   start?: string;
   /**
@@ -932,7 +952,7 @@ interface ResolvedCommon {
 
 /** A url or cdp mode config with every default filled in. */
 export interface ResolvedWebConfig extends ResolvedCommon {
-  target: WebTarget & { readyTimeoutMs: number };
+  target: WebTarget & { readyTimeoutMs: number; waitUntil: NonNullable<WebTarget['waitUntil']> };
   ready: string | undefined;
   viewport: { width: number; height: number };
   colorScheme: 'light' | 'dark' | 'no-preference';

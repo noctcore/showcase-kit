@@ -66,26 +66,28 @@ export const FRAME_STYLES = ['window', 'minimal', 'none', 'browser', 'windows', 
 export const HERO_LAYOUTS = ['stack', 'spotlight', 'split', 'row', 'mosaic', 'centered'] as const;
 /** The most shots each hero layout shows; it shows the first ones when `hero.shots` is not set. */
 export const HERO_MAX_SHOTS: Record<HeroLayout, number> = { stack: 3, spotlight: 1, split: 1, row: 4, mosaic: 4, centered: 1 };
+const WAIT_UNTIL = ['load', 'domcontentloaded', 'commit'] as const;
 const ADDRESS_TOKENS = ['url', 'name', 'title', 'id', 'lang'];
 
 function resolveWebTarget(issues: Issues, value: unknown, rootDir: string): ResolvedWebConfig['target'] {
   if (!isObj(value)) {
     issues.add('target', `must be an object with mode "url", "cdp", "tty" or "image", got ${describe(value)}`);
-    return { mode: 'url', url: 'http://localhost', readyTimeoutMs: 60_000 };
+    return { mode: 'url', url: 'http://localhost', readyTimeoutMs: 60_000, waitUntil: 'load' };
   }
   const readyTimeoutMs = num(issues, 'target.readyTimeoutMs', value.readyTimeoutMs, 60_000, { min: 1, integer: true });
   const start = str(issues, 'target.start', value.start);
   let cwd = str(issues, 'target.cwd', value.cwd);
   if (cwd !== undefined && !isAbsolute(cwd)) cwd = resolve(rootDir, cwd);
   const env = stringRecord(issues, 'target.env', value.env);
-  const common = { start, cwd, env, readyTimeoutMs };
+  const waitUntil = oneOf(issues, 'target.waitUntil', value.waitUntil, WAIT_UNTIL, 'load');
+  const common = { start, cwd, env, readyTimeoutMs, waitUntil };
 
   if (value.mode === 'url') {
     checkKeys(
       issues,
       'target',
       value,
-      ['mode', 'url', 'start', 'cwd', 'env', 'readyTimeoutMs', 'reuseExisting'],
+      ['mode', 'url', 'start', 'cwd', 'env', 'readyTimeoutMs', 'reuseExisting', 'waitUntil'],
       { ...TTY_TARGET_KEYS, ...IMAGE_TARGET_KEYS },
     );
     const url = str(issues, 'target.url', value.url, true);
@@ -95,7 +97,7 @@ function resolveWebTarget(issues: Issues, value: unknown, rootDir: string): Reso
     return { mode: 'url', url, ...common, reuseExisting: bool(issues, 'target.reuseExisting', value.reuseExisting, true) };
   }
   if (value.mode === 'cdp') {
-    checkKeys(issues, 'target', value, ['mode', 'cdpUrl', 'pageMatch', 'start', 'cwd', 'env', 'readyTimeoutMs'], {
+    checkKeys(issues, 'target', value, ['mode', 'cdpUrl', 'pageMatch', 'start', 'cwd', 'env', 'readyTimeoutMs', 'waitUntil'], {
       ...TTY_TARGET_KEYS,
       ...IMAGE_TARGET_KEYS,
     });
@@ -111,7 +113,7 @@ function resolveWebTarget(issues: Issues, value: unknown, rootDir: string): Reso
     return { mode: 'cdp', cdpUrl, pageMatch, ...common };
   }
   issues.add('target.mode', `must be "url", "cdp", "tty" or "image", got ${describe(value.mode)}`);
-  return { mode: 'url', url: 'http://localhost', readyTimeoutMs };
+  return { mode: 'url', url: 'http://localhost', readyTimeoutMs, waitUntil: 'load' };
 }
 
 function resolveNav(issues: Issues, path: string, value: unknown): ResolvedWebShot['nav'] {

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { chromium, type Browser } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { capture } from '../src/capture.js';
@@ -29,6 +31,55 @@ describe('capture, url mode', () => {
   });
   afterAll(async () => {
     await server.close();
+  });
+
+  it('captures scrolled shots with the same pixels with waitUntil: domcontentloaded as with load', async () => {
+    // A tall striped page with a button far below the fold: a click nav makes Playwright scroll it into view.
+    const tall = createServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><body style="margin:0;height:3000px;
+background:repeating-linear-gradient(#e11d48 0 40px, #2563eb 40px 80px, #16a34a 80px 120px)">
+<button id="far" style="position:absolute;top:1500px;left:20px;font-size:32px">far</button></body>`);
+    });
+    await new Promise<void>(done => tall.listen(0, '127.0.0.1', done));
+    const url = `http://127.0.0.1:${String((tall.address() as AddressInfo).port)}/`;
+    const scrollTo = (y: number) => async (page: Page) => {
+      await page.evaluate(top => window.scrollTo(0, top), y);
+    };
+    const shot = async (waitUntil: 'load' | 'domcontentloaded') => {
+      const config = fixtureConfig(tempDir(), {
+        target: { mode: 'url', url, waitUntil },
+        ready: undefined,
+        shots: [
+          { id: 'top' },
+          { id: 'clicked', nav: { click: '#far' } },
+          { id: 'small', nav: scrollTo(100) },
+          { id: 'deep', nav: scrollTo(2100) },
+        ],
+      });
+      const { files } = await capture(config);
+      return Promise.all(files.map(async file => (await sharp(file.path).raw().toBuffer({ resolveWithObject: true })).data));
+    };
+    try {
+      const [loaded, early] = [await shot('load'), await shot('domcontentloaded')];
+      expect(early).toHaveLength(4);
+      // Not all white, and the scroll really moved the view.
+      expect(new Set(early.map(data => data.toString('base64'))).size).toBe(4);
+      for (const [index, data] of early.entries()) expect(data.equals(loaded[index] ?? Buffer.alloc(0)), `shot ${String(index)}`).toBe(true);
+    } finally {
+      tall.closeAllConnections();
+      await new Promise<void>(done => tall.close(() => done()));
+    }
+  });
+
+  it('captures the same pixels with waitUntil: domcontentloaded as with load', async () => {
+    const shot = async (waitUntil: 'load' | 'domcontentloaded') => {
+      const config = fixtureConfig(tempDir(), { target: { mode: 'url', url: server.url, waitUntil } });
+      const { files } = await capture(config, { only: ['home', 'settings'] });
+      return Promise.all(files.map(async file => (await sharp(file.path).raw().toBuffer({ resolveWithObject: true })).data));
+    };
+    const [loaded, early] = [await shot('load'), await shot('domcontentloaded')];
+    expect(early).toHaveLength(2);
+    for (const [index, data] of early.entries()) expect(data.equals(loaded[index] ?? Buffer.alloc(0))).toBe(true);
   });
 
   it('captures every shot at viewport x DPR, in every language', async () => {

@@ -28,7 +28,7 @@ export const IMAGE_REJECTED_KEYS: Readonly<Record<string, string>> = {
 
 /** Target keys of the other modes, for "wrong mode" messages in image mode. */
 export const IMAGE_TARGET_ELSEWHERE: Readonly<Record<string, string>> = Object.fromEntries([
-  ...['url', 'start', 'reuseExisting', 'readyTimeoutMs'].map(key => [key, `${NOT_IN_IMAGE_MODE} (target.run makes the images)`]),
+  ...['url', 'start', 'reuseExisting', 'readyTimeoutMs', 'waitUntil'].map(key => [key, `${NOT_IN_IMAGE_MODE} (target.run makes the images)`]),
   ...['cdpUrl', 'pageMatch'].map(key => [key, NOT_IN_IMAGE_MODE]),
   ...['command', 'inheritEnv', 'cols', 'rows', 'quitKey', 'inputDelayMs'].map(key => [key, 'only used in tty mode']),
 ]);
