@@ -208,8 +208,9 @@ that, Chromium on Linux rounds each letter to whole pixels and a title comes out
 What that buys: the same raw captures framed on Linux, macOS and Windows give images of the same size with the text
 in the same place. The test suite proves it on all three in CI: it renders a frame title, checks that Chromium drew
 it with the bundled file, and compares it with a committed golden image. The text's bounding box may move by at most
-1 device pixel and the mean difference of the title bar's grey levels may be at most 4 of 255; in practice Linux and
-macOS differ by less than 1.
+1 device pixel and the mean difference of the title bar's grey levels may be at most 4 of 255. Measured in CI against
+a golden from macOS: Linux 0.6 to 0.9 with the same bounding box, Windows 0.7 to 1.4 with the box within 1 pixel. A
+system font in its place measures about 7, with the text a few pixels wider.
 
 What still varies:
 
