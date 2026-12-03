@@ -190,8 +190,6 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
   /** Pages held or being held, by target id. */
   const held = new Map<string, Promise<void>>();
   const sessions = new Set<string>();
-  /** Sessions that auto-attach the kit to their out-of-process frames. */
-  const parents = new Set<string>();
   /** Set once `undo` starts: a frame that attaches from then on is let go instead of held. */
   let closing = false;
   /** Targets the kit could not hold, each as `<kind> <url> (<reason>)`. */
@@ -219,7 +217,6 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     try {
       await send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] }, sessionId);
       if (frames) {
-        parents.add(sessionId);
         await send('Target.setAutoAttach', FRAMES, sessionId);
       }
     } finally {
@@ -278,7 +275,6 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     if (message.method === 'Target.detachedFromTarget') {
       const { sessionId } = params as { sessionId: string };
       sessions.delete(sessionId);
-      parents.delete(sessionId);
       return;
     }
     if (message.method !== 'Target.attachedToTarget') return;
@@ -339,10 +335,6 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     closing = true;
     const off = { autoAttach: false, waitForDebuggerOnStart: false };
     await send('Target.setAutoAttach', off).catch(() => {});
-    // No frame attaches and waits for the kit after this, so none is left paused when the sessions go. Defensive: it
-    // closes a window in which a frame could attach and never be resumed, but no hang has been traced to that window
-    // (one unexplained cdp teardown timeout on CI was the reason to add it, and its cause is unproven).
-    for (const sessionId of parents) await send('Target.setAutoAttach', off, sessionId).catch(() => {});
     await Promise.all(work);
     for (const sessionId of sessions) await send('Target.detachFromTarget', { sessionId }).catch(() => {});
     devtools?.close();
