@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, relative } from 'node:path';
 import type { Browser, BrowserContext, ElementHandle, Page } from 'playwright';
 import sharp from 'sharp';
@@ -100,6 +100,38 @@ async function cdpViewportShot(page: Page, path: string, config: ResolvedWebConf
 
 /** How long `settle` waits for `document.fonts.ready` when the kit does not wait for `load`: see `cdpScreenshot`. */
 const FONTS_READY_MS = 3_000;
+
+/**
+ * `shoot`, refused when `freeze.network` could not hold a target: no shot is taken once something ran with the network
+ * open, and an image taken while it happened is removed.
+ */
+function heldShot(held: NetworkFreeze | undefined, shoot: Session['screenshot']): Session['screenshot'] {
+  if (!held) return shoot;
+  return async (page, path) => {
+    await held.check();
+    await shoot(page, path);
+    try {
+      await held.check();
+    } catch (error) {
+      await rm(path, { force: true });
+      throw error;
+    }
+  };
+}
+
+/**
+ * After the last shot of a language: wait for every hold still in flight, and fail the capture, removing that
+ * language's images, when `freeze.network` could not hold a target (a hold that failed near the end of the capture).
+ */
+async function afterShots(held: NetworkFreeze | undefined, files: CapturedFile[], lang: string): Promise<void> {
+  if (!held) return;
+  try {
+    await held.check(true);
+  } catch (error) {
+    for (const file of files.filter(captured => captured.lang === lang)) await rm(file.path, { force: true });
+    throw error;
+  }
+}
 
 /** Capture raw screenshots of every selected shot in every selected language. */
 export async function capture(config: ResolvedConfig, options: CaptureOptions = {}): Promise<CaptureResult> {
@@ -212,9 +244,10 @@ async function captureUrl(
         const session: Session = {
           config,
           resolveNav: goto => navUrl(goto, target.url),
-          screenshot: config.target.waitUntil === 'load' ? playwrightScreenshot : cdpScreenshot(config),
+          screenshot: heldShot(held, config.target.waitUntil === 'load' ? playwrightScreenshot : cdpScreenshot(config)),
         };
         await shootAll(session, page, shots, lang, files, failures);
+        await afterShots(held, files, lang);
       } finally {
         await context.close();
       }
@@ -256,20 +289,27 @@ async function captureCdp(
     let undoScope = nothing;
     let undoStorage = nothing;
     let undoNetwork = nothing;
+    let held: NetworkFreeze | undefined;
     try {
       if (freeze?.network !== undefined) {
         // The captured page and what it starts from now on: redirect hops, frames and workers pass no page route.
         const { targetInfo } = await cdp.send('Target.getTargetInfo');
         const endpoint = await devToolsEndpoint(target.cdpUrl ?? '');
-        const held = await freezeNetwork({ endpoint, network: freeze.network, localHosts: hostOf(page.url()), everyPage: false, mark: null, port: null });
-        undoNetwork = () => held.undo();
-        await held.hold(targetInfo.targetId);
+        const network = await freezeNetwork({ endpoint, network: freeze.network, localHosts: hostOf(page.url()), everyPage: false, mark: null, port: null });
+        held = network;
+        undoNetwork = () => network.undo();
+        await network.hold(targetInfo.targetId);
       }
       if (freeze) {
         // On the captured page only, not the app's other windows. The page is already running, so it reloads
         // below for the clock, the seed, the storage and the WebSocket blocking to reach the app's first script.
         await freezeEmulation(cdp, freeze);
-        undoScope = await freezeScope(page, freeze, hostOf(page.url()));
+        // Bounded: Playwright's `page.route` takes no timeout, and on full Chromium it can wait for good for a reply to
+        // its own `Fetch.enable` on a page attached over CDP (issue 66, about once in 500 CI runs). When the bound
+        // gives up, `undoScope` never gets the setup's undo: whatever of it still lands later (a route, the init
+        // scripts, a fixed clock) is cleaned up only by the disconnect below, and the clock and init scripts stay in
+        // the app until it reloads.
+        undoScope = await bounded('setting up the freeze routes and scripts', freezeScope(page, freeze, hostOf(page.url())), config.timeouts.readyMs);
       }
       for (const [index, lang] of langs.entries()) {
         if (freeze) {
@@ -287,13 +327,14 @@ async function captureCdp(
           resolveNav: goto => new URL(goto, page.url()).href,
           // Playwright sizes screenshots of a connected page by its own idea of the device scale factor,
           // which ignores the override above; Chromium's own capture honours it.
-          screenshot: async (target, path) => {
+          screenshot: heldShot(held, async (target, path) => {
             await freezeAnimations(target);
             const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
             await writeFile(path, Buffer.from(data, 'base64'));
-          },
+          }),
         };
         await shootAll(session, page, shots, lang, files, failures);
+        await afterShots(held, files, lang);
       }
     } finally {
       await teardown('removing the localStorage seed', undoStorage);
@@ -314,14 +355,32 @@ async function captureCdp(
   return files;
 }
 
+/**
+ * `promise`, or a failure naming `step` after `ms`: for a Playwright call on an attached app that takes no timeout of
+ * its own, so a stuck call fails the capture instead of hanging it.
+ */
+async function bounded<T>(step: string, promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ShowcaseError(`${step} did not finish within ${String(ms)}ms on the attached app.`)), ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** How long one step of letting go of an attached app may take before the kit moves on without it. */
-const TEARDOWN_MS = 15_000;
+export const TEARDOWN_MS = 15_000;
 
 /**
  * One step of letting go of an attached app. A step that fails is ignored (the page may be gone); a step that does not
- * finish within `TEARDOWN_MS` is named in a warning and left behind, so it cannot block the capture.
+ * finish within `TEARDOWN_MS` is named in a warning and left behind, so it cannot block the capture. The step keeps
+ * running in the meantime: until its own DevTools commands answer or give up (10 s each), what it was undoing stays in
+ * place, so the warning says the app may stay held for a few more seconds.
  */
-async function teardown(step: string, run: () => Promise<unknown>): Promise<void> {
+export async function teardown(step: string, run: () => Promise<unknown>): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<'late'>(resolve => {
     timer = setTimeout(() => resolve('late'), TEARDOWN_MS);
@@ -329,7 +388,10 @@ async function teardown(step: string, run: () => Promise<unknown>): Promise<void
   const outcome = await Promise.race([run().then(() => 'done', () => 'failed'), late]);
   clearTimeout(timer);
   if (outcome === 'late') {
-    log.warn(`  ${step} did not finish within ${String(TEARDOWN_MS / 1000)} s while letting go of the app; moving on without it.`);
+    log.warn(
+      `  ${step} did not finish within ${String(TEARDOWN_MS / 1000)} s while letting go of the app; moving on without it. ` +
+        'The app may stay held for a few more seconds while that step finishes.',
+    );
   }
 }
 
