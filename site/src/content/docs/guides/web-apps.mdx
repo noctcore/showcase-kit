@@ -248,9 +248,10 @@ freeze: {
   capture fails: the kit warns at once with the target's URL, takes no shot from then on, and
   removes an image taken while it happened. After the last shot of each language it waits for
   every hold still in flight, so a hold that fails near the end fails the capture too and removes
-  that language's images. A target the browser no longer has when the kit checks is not reported;
-  any other answer counts as running. The page itself is held before it loads anything, so that case fails before the
-  first request.
+  that language's images. A target that was already gone before it ran (the browser had no such
+  target when the kit asked, before resuming it) is not reported; one that ran and then went away
+  is, and any other answer counts as running. The page itself is held before it loads anything,
+  so that case fails before the first request.
 - **`{ allow: [...] }`** lets requests through that match one of its URLs as well:
   `allow: ['https://fonts.gstatic.com', 'https://cdn.example.com/assets']`. A request matches when its
   scheme, host and port are exactly the entry's and its path is the entry's path or continues it after
