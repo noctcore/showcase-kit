@@ -272,6 +272,37 @@ A failed shot does not stop the others: the kit captures the rest, then fails wi
 shot that went wrong and why. `--only home,settings` captures just those shots and `--langs en` just
 that language; an id or language the config does not know is an error rather than a silent no-op.
 
+## Known limits
+
+### A page that opens a popup never fires `load`
+
+A page that opens a popup (`window.open`) while a cross-origin frame is still loading can hang: the
+frame never finishes, so the page never fires `load` and the capture would time out. The cause is in
+Chromium's headless shell, the build Playwright launches by default: while any automation client is
+attached, it can keep such a frame from finishing
+([Chromium issue 581925564](https://issues.chromium.org/issues/581925564),
+[Playwright issue 43629](https://github.com/microsoft/playwright/issues/43629)). It happens with
+plain Playwright too, with or without `freeze`. It is a race, so a page may load on one run and hang
+on the next.
+
+It was not seen with the Chromium 139 headless shell that Playwright 1.54 downloads, and it was seen
+with the headless shells of Chromium 145, 151 and 158 (Playwright 1.58, 1.62 and 1.65). Full
+Chromium does not hang.
+
+When it happens, the kit does not stop at a bare timeout: it fails with a message that names the
+popup, the frame that never finished and this cause. What to do:
+
+- Launch full Chromium instead of the headless shell: `browser: { channel: 'chromium' }`.
+  `npx playwright install chromium` installs both. Full Chromium runs a cross-site frame in a
+  process and target of its own, and `freeze.network` does not hold those yet: the frame's redirect
+  hops and its workers' requests can reach other hosts
+  ([showcase-kit issue 61](https://github.com/noctcore/showcase-kit/issues/61)). The same is true
+  today for `channel: 'chrome'` and `'msedge'`.
+- Or keep the page from opening the popup during captures, for example behind your fixture mode's
+  query flag or `localStorage` key.
+- If the frame is only slow, raise `timeouts.readyMs` (or `timeouts.shotMs` for a shot's own
+  navigation).
+
 ## Related
 
 - [Electron](/showcase-kit/guides/electron/): the same shots, attached to a running app over CDP.
