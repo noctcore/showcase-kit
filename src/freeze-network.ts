@@ -175,6 +175,10 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
   /** Pages held or being held, by target id. */
   const held = new Map<string, Promise<void>>();
   const sessions = new Set<string>();
+  /** Sessions that auto-attach the kit to their out-of-process frames. */
+  const parents = new Set<string>();
+  /** Set once `undo` starts: a frame that attaches from then on is let go instead of held. */
+  let closing = false;
   const work = new Set<Promise<void>>();
   const track = (job: Promise<void>): Promise<void> => {
     const done = job.catch(() => {}).finally(() => work.delete(done));
@@ -197,7 +201,10 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     sessions.add(sessionId);
     try {
       await send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] }, sessionId);
-      if (frames) await send('Target.setAutoAttach', FRAMES, sessionId);
+      if (frames) {
+        parents.add(sessionId);
+        await send('Target.setAutoAttach', FRAMES, sessionId);
+      }
     } finally {
       if (resume) await send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
     }
@@ -218,7 +225,9 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
       return;
     }
     if (message.method === 'Target.detachedFromTarget') {
-      sessions.delete((params as { sessionId: string }).sessionId);
+      const { sessionId } = params as { sessionId: string };
+      sessions.delete(sessionId);
+      parents.delete(sessionId);
       return;
     }
     if (message.method !== 'Target.attachedToTarget') return;
@@ -226,8 +235,8 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     const { targetId, type, openerId } = targetInfo;
     if (message.sessionId !== undefined) {
       // An out-of-process frame of a held page or frame, from its own auto-attach: part of what is held, including a
-      // frame that was already running when the kit attached to its page.
-      track(intercept(sessionId, waitingForDebugger, true));
+      // frame that was already running when the kit attached to its page. While the kit lets go, it only resumes it.
+      track(closing ? release(sessionId, waitingForDebugger) : intercept(sessionId, waitingForDebugger, true));
       return;
     }
     if (attaching.has(targetId)) {
@@ -276,7 +285,11 @@ export async function freezeNetwork(scope: NetworkScope): Promise<NetworkFreeze>
     }
   }
   const undo = async (): Promise<void> => {
-    await send('Target.setAutoAttach', { autoAttach: false, waitForDebuggerOnStart: false }).catch(() => {});
+    closing = true;
+    const off = { autoAttach: false, waitForDebuggerOnStart: false };
+    await send('Target.setAutoAttach', off).catch(() => {});
+    // No frame attaches and waits for the kit after this, so none is left paused when the sessions go.
+    for (const sessionId of parents) await send('Target.setAutoAttach', off, sessionId).catch(() => {});
     await Promise.all(work);
     for (const sessionId of sessions) await send('Target.detachFromTarget', { sessionId }).catch(() => {});
     devtools?.close();
