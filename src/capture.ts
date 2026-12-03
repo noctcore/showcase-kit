@@ -108,15 +108,29 @@ const FONTS_READY_MS = 3_000;
 function heldShot(held: NetworkFreeze | undefined, shoot: Session['screenshot']): Session['screenshot'] {
   if (!held) return shoot;
   return async (page, path) => {
-    held.check();
+    await held.check();
     await shoot(page, path);
     try {
-      held.check();
+      await held.check();
     } catch (error) {
       await rm(path, { force: true });
       throw error;
     }
   };
+}
+
+/**
+ * After the last shot of a language: wait for every hold still in flight, and fail the capture, removing that
+ * language's images, when `freeze.network` could not hold a target (a hold that failed near the end of the capture).
+ */
+async function afterShots(held: NetworkFreeze | undefined, files: CapturedFile[], lang: string): Promise<void> {
+  if (!held) return;
+  try {
+    await held.check(true);
+  } catch (error) {
+    for (const file of files.filter(captured => captured.lang === lang)) await rm(file.path, { force: true });
+    throw error;
+  }
 }
 
 /** Capture raw screenshots of every selected shot in every selected language. */
@@ -233,6 +247,7 @@ async function captureUrl(
           screenshot: heldShot(held, config.target.waitUntil === 'load' ? playwrightScreenshot : cdpScreenshot(config)),
         };
         await shootAll(session, page, shots, lang, files, failures);
+        await afterShots(held, files, lang);
       } finally {
         await context.close();
       }
@@ -290,7 +305,10 @@ async function captureCdp(
         // below for the clock, the seed, the storage and the WebSocket blocking to reach the app's first script.
         await freezeEmulation(cdp, freeze);
         // Bounded: Playwright's `page.route` takes no timeout, and on full Chromium it can wait for good for a reply to
-        // its own `Fetch.enable` on a page attached over CDP (issue 66, about once in 500 CI runs).
+        // its own `Fetch.enable` on a page attached over CDP (issue 66, about once in 500 CI runs). When the bound
+        // gives up, `undoScope` never gets the setup's undo: whatever of it still lands later (a route, the init
+        // scripts, a fixed clock) is cleaned up only by the disconnect below, and the clock and init scripts stay in
+        // the app until it reloads.
         undoScope = await bounded('setting up the freeze routes and scripts', freezeScope(page, freeze, hostOf(page.url())), config.timeouts.readyMs);
       }
       for (const [index, lang] of langs.entries()) {
@@ -316,6 +334,7 @@ async function captureCdp(
           }),
         };
         await shootAll(session, page, shots, lang, files, failures);
+        await afterShots(held, files, lang);
       }
     } finally {
       await teardown('removing the localStorage seed', undoStorage);
