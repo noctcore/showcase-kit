@@ -1,5 +1,32 @@
 # @noctcore/showcase-kit
 
+## 0.5.0
+
+### Minor Changes
+
+- [#69](https://github.com/noctcore/showcase-kit/pull/69) [`ea1b164`](https://github.com/noctcore/showcase-kit/commit/ea1b164d0f4532b77fbc8c2e80a5f0c998132717) Thanks [@Shironex](https://github.com/Shironex)! - New `target.waitUntil` option (`'load'`, `'domcontentloaded'` or `'commit'`, default `'load'`) for url and cdp mode pages whose `load` is late or never fires.
+  
+  It sets what the first load, the reload `freeze` makes in cdp mode, `freeze.reloadPerShot` and every shot's `nav` `goto` wait for. The `ready` selector, a shot's `waitFor` and the network idle wait still run after it, so with `'commit'` set `ready` to something the page renders. After `setup` the kit waits for `load`, or for `domcontentloaded` with either of the other two values. With either of them the kit also takes the screenshot through Chromium's own capture and gives up waiting for fonts after 3 s, since older Chromiums (seen with Playwright 1.54 and 1.58, not 1.65) hold `document.fonts.ready` and Playwright's screenshot until `load` fires (the pixels match the default capture). Existing configs are unchanged. In tty and image mode the key is an error, like the other web target keys.
+  
+  The load hang message (a popup opened while a cross-site frame is loading) now also suggests `target: { waitUntil: 'domcontentloaded' }` as a workaround.
+  
+  Docs: https://noctcore.github.io/showcase-kit/guides/web-apps/#known-limits
+
+### Patch Changes
+
+- [#70](https://github.com/noctcore/showcase-kit/pull/70) [`a94676f`](https://github.com/noctcore/showcase-kit/commit/a94676fe9af9d37239b36b4b8ae741f6a418568f) Thanks [@Shironex](https://github.com/Shironex)! - `freeze.network` now fails the capture, naming the target's URL, when it could not hold a page, popup, frame or shared worker, instead of letting it run unheld without a word.
+  
+  Behaviour change: when holding a target fails (for example its `Fetch.enable` gets no reply within 10 s), the kit still lets the target run so the app does not hang, warns at once with the target's kind and URL, takes no shot from then on and removes an image taken while it happened, so the capture fails. After the last shot of each language the kit waits for every hold still in flight, so a hold that fails near the end also fails the capture and removes that language's images. Before, a failure to hold a frame, popup or shared worker was silent and the target ran with the network open. A target that was already gone before it ran (the browser had no target with that id when the kit asked, before resuming it) is not reported; a target that ran and then went away is reported, and any other answer counts as running. A failure to hold the page itself now reads `freeze.network could not hold page ...`.
+  
+  The warning for a cdp teardown step that runs past 15 s now also says that the app may stay held for a few more seconds while that step finishes.
+  
+  In cdp mode with `freeze`, setting up the freeze routes and scripts on the attached page is now bounded by `timeouts.readyMs`. Playwright's `page.route` takes no timeout, and on full Chromium it was seen to wait for good for a reply on a page attached over CDP (about once in 500 CI runs), which hung the capture with no message. The capture now fails with `setting up the freeze routes and scripts did not finish within ...ms on the attached app.`; running it again works. The kit no longer turns off frame auto-attach on each held session before it lets go, a defensive step that was unrelated to that hang.
+  
+  > [!WARNING]
+  > A `freeze.network` capture that passed before can now fail: when a page, popup, frame or shared worker could not be held, the capture fails instead of keeping images taken with the network open. In cdp mode with `freeze`, a route setup slower than `timeouts.readyMs` now fails the capture too. Run it again, or raise `timeouts.readyMs` for a slow app.
+  
+  Docs: https://noctcore.github.io/showcase-kit/guides/web-apps/#make-captures-repeatable-freeze
+
 ## 0.4.1
 
 ### Patch Changes
