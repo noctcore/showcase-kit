@@ -55,12 +55,17 @@ class FailingSocket extends WebSocket {
 /**
  * The page opens a cross-site frame (its own target on full Chromium): at once, or with `?late` only after `load`, so
  * the capture goes on while the frame's hold is still in flight. `?popup` also opens a popup on that site, `?shared`
- * starts a shared worker.
+ * starts a shared worker, `?vanish` removes the frame once it has loaded.
  */
 const PAGE = `<!doctype html><title>hold</title><body style="background:#123"><script>
 const other = 'http://localhost:' + location.port;
 const query = new URLSearchParams(location.search);
-const frame = () => document.body.append(Object.assign(document.createElement('iframe'), { src: other + '/frame' }));
+const frame = () => {
+  const element = Object.assign(document.createElement('iframe'), { src: other + '/frame' });
+  // With ?vanish the frame is removed as soon as it has loaded: it ran, then went away.
+  if (query.has('vanish')) element.addEventListener('load', () => element.remove());
+  document.body.append(element);
+};
 if (query.has('late')) addEventListener('load', () => setTimeout(frame, 0));
 else frame();
 if (query.has('popup')) window.open(other + '/popup');
@@ -164,6 +169,16 @@ describe('freeze.network reports a target it could not hold', () => {
     expect(inject.failed).toEqual(['shared worker']);
   });
 
+  it('fails the capture when a frame that could not be held ran and then went away', async () => {
+    // The frame's hold fails, the kit resumes it so the app does not hang, the frame loads (with the network open) and
+    // is removed. It ran, so it is reported, named by its last known URL or its target id.
+    inject.fail = 'frame';
+    const config = resolved(urlConfig('?vanish'));
+    await expect(capture(config)).rejects.toThrow(/freeze\.network could not hold the frame (http:\/\/localhost:\d+\/frame|\(target [0-9A-F]+\)) \(Fetch\.enable: injected failure\)/);
+    expect(inject.failed).toEqual(['frame']);
+    expect(existsSync(`${config.root}/showcase-out/raw/en/page.png`)).toBe(false);
+  });
+
   it('fails the capture when a hold fails after the last shot, and removes the image', async () => {
     // The frame starts after `load` and its hold answers with the failure only after the shot was taken: the last
     // check, after every hold still in flight, still catches it.
@@ -207,6 +222,28 @@ describe('freeze.network reports a target it could not hold', () => {
       // The frame was resumed, not left paused: the app's page and its frame still answer.
       const frame = app.frames().find(candidate => candidate.url().endsWith('/frame'));
       expect(await frame?.evaluate(() => document.title)).toBe('/frame');
+    });
+
+    it('fails the capture when a hold fails after the last shot, and removes the image', async () => {
+      // A second window whose frame starts after `load`; its holds answer with the failure 4 s later, after the shot.
+      const late = await browser.newPage();
+      try {
+        await late.goto(`${server.url}?late`);
+        inject.fail = 'frame';
+        inject.delayMs = 4_000;
+        const config = fixtureConfig(tempDir(), {
+          target: { mode: 'cdp', cdpUrl, pageMatch: '?late' },
+          ready: undefined,
+          viewport: { width: 320, height: 200 },
+          shots: [{ id: 'page' }],
+          freeze: { network: 'local-only' },
+          timeouts: { networkIdleMs: 0 },
+        });
+        await expect(capture(config)).rejects.toThrow(/freeze\.network could not hold the frame http:\/\/localhost:\d+\/frame \(Fetch\.enable: injected failure\)/);
+        expect(existsSync(`${config.root}/showcase-out/raw/en/page.png`)).toBe(false);
+      } finally {
+        await late.close();
+      }
     });
   });
 });
