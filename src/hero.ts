@@ -11,9 +11,11 @@ import {
   frameTitle,
   logWritten,
   readRaw,
+  settlePage,
   writeImage,
   type RawImage,
 } from './frame/render.js';
+import { SANS } from './frame/fonts.js';
 import { backgroundCss, escapeHtml, page, windowMarkup } from './frame/template.js';
 import { fillTemplate } from './template.js';
 
@@ -92,12 +94,12 @@ function textBlock({ config, width, unit, dark }: Composition, place: { left: nu
       css: `
   .text {
     position: absolute; left: ${n(72 * unit)}px; right: ${n(72 * unit)}px; top: ${n(place.top)}px; z-index: 2; text-align: center;
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-family: ${SANS};
     color: ${color};
   }
   .logo { display: block; width: ${n(72 * unit)}px; height: ${n(72 * unit)}px; object-fit: contain; margin: 0 auto ${n(18 * unit)}px; }
-  .name { font-size: ${n(54 * unit)}px; font-weight: 800; line-height: 1.05; letter-spacing: -0.02em; }
-  .tagline { margin-top: ${n(12 * unit)}px; font-size: ${n(21 * unit)}px; line-height: 1.4; color: ${muted}; }`,
+  .name { font-size: ${n(54 * unit)}px; font-weight: 700; line-height: 1.05; letter-spacing: -0.03em; }
+  .tagline { margin-top: ${n(12 * unit)}px; font-size: ${n(21 * unit)}px; font-weight: 500; line-height: 1.4; color: ${muted}; }`,
     };
   }
   return {
@@ -106,12 +108,12 @@ function textBlock({ config, width, unit, dark }: Composition, place: { left: nu
   .text {
     position: absolute; left: ${n(place.left)}px; top: 50%; transform: translateY(-50%);
     width: ${n(width * place.column)}px; z-index: 2;
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-family: ${SANS};
     color: ${color};
   }
   .logo { display: block; width: ${n(96 * unit)}px; height: ${n(96 * unit)}px; object-fit: contain; margin-bottom: ${n(24 * unit)}px; }
-  .name { font-size: ${n(60 * unit)}px; font-weight: 800; line-height: 1.05; letter-spacing: -0.02em; }
-  .tagline { margin-top: ${n(16 * unit)}px; font-size: ${n(22 * unit)}px; line-height: 1.4; color: ${muted}; }`,
+  .name { font-size: ${n(60 * unit)}px; font-weight: 700; line-height: 1.05; letter-spacing: -0.03em; }
+  .tagline { margin-top: ${n(16 * unit)}px; font-size: ${n(22 * unit)}px; font-weight: 500; line-height: 1.4; color: ${muted}; }`,
   };
 }
 
@@ -224,10 +226,7 @@ export async function hero(config: ResolvedConfig): Promise<{ path: string; widt
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 });
     const tab = await context.newPage();
     await tab.setContent(heroHtml(config, { windows, logo }), { waitUntil: 'load' });
-    await tab.evaluate(async () => {
-      await document.fonts.ready;
-      await Promise.all([...document.images].map(image => image.decode()));
-    });
+    await settlePage(tab);
     png = await tab.screenshot({ type: 'png', omitBackground: settings.background.type === 'transparent' });
     await context.close();
   } finally {

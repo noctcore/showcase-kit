@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, extname, relative } from 'node:path';
-import type { Browser } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import sharp from 'sharp';
 import { isTtyConfig } from '../config/resolve.js';
 import type { ResolvedConfig, ResolvedShot } from '../config/types.js';
@@ -70,6 +70,18 @@ export function frameBarColor(config: ResolvedConfig): string | undefined {
   return config.frame.style === 'terminal' && isTtyConfig(config) ? config.terminal.theme.background : undefined;
 }
 
+/**
+ * Wait until a rendered page is final: every declared font face loaded (`fonts.ready` alone only covers faces the
+ * layout already asked for) and every image decoded.
+ */
+export async function settlePage(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await Promise.all([...document.fonts].map(face => face.load()));
+    await document.fonts.ready;
+    await Promise.all([...document.images].map(image => image.decode()));
+  });
+}
+
 /** Render one framed image to a PNG buffer at `layout.canvas * deviceScaleFactor` pixels. */
 export async function renderFrame(
   browser: Browser,
@@ -91,10 +103,7 @@ export async function renderFrame(
     const imageSrc = `data:image/png;base64,${raw.data.toString('base64')}`;
     const html = frameHtml({ frame: config.frame, layout, imageSrc, title, address, barColor: frameBarColor(config) });
     await page.setContent(html, { waitUntil: 'load' });
-    await page.evaluate(async () => {
-      await document.fonts.ready;
-      await Promise.all([...document.images].map(image => image.decode()));
-    });
+    await settlePage(page);
     return await page.screenshot({
       type: 'png',
       scale: 'device',
@@ -171,9 +180,9 @@ export async function renderFrameHole(
     const page = await context.newPage();
     const html = frameHtml({ frame: config.frame, layout, imageSrc: undefined, title, barColor: frameBarColor(config) });
     await page.setContent(html, { waitUntil: 'load' });
+    await settlePage(page);
     // Measured in the page, so the hole always matches the layout the template really produced.
     const hole = await page.evaluate(async () => {
-      await document.fonts.ready;
       const slot = document.getElementById('hole');
       const win = slot?.closest('.window');
       const backdrop = document.getElementById('backdrop');
