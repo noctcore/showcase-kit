@@ -49,7 +49,9 @@ signature in a way that breaks callers, waits for a major release. **Experimenta
 `openTtySession`, `renderTtyScreen`, `parseKeys`, `resolveTerminalOptions`, `DARK_THEME`, `LIGHT_THEME`,
 `TERMINAL_DEFAULTS` and their types) carry an `@experimental` tag in the source and may change in a minor release,
 with a changeset note. The terminal session that a tty config's `setup` and `nav` receive (`TtySession`,
-`TtyScreen`, `Keys`) is stable: it is part of the config contract.
+`TtyScreen`, `Keys`) is stable: it is part of the config contract. One stable type reaches an experimental one: `ResolvedTtyConfig.terminal`
+is typed with the experimental `ResolvedTerminalOptions`, so the shape of that field may change in a minor release
+with the terminal engine, while `ResolvedTtyConfig` itself stays stable.
 
 Anything not listed here is internal, even when it is reachable from a published file. That includes the resolved
 parts of a config other than the four `Resolved*Config` types (frame, hero, portfolio, shots and clips as filled in
