@@ -570,13 +570,32 @@ describe.each(BUILDS)('freeze, url mode ($build)', ({ browser, popup }) => {
 });
 
 /**
- * One retry, on full Chromium only, and only for the kit's own message about a stuck route setup (issue 72). After a
- * reload, Chromium 158 (Playwright 1.65) sometimes keeps the DevTools target of the previous document's worker. Nothing
- * answers on it, and Playwright's `page.route` on a page attached over CDP waits for it for good. Always on, not only in
- * CI: the race is in the browser. Any other failure is not retried, so the retry cannot hide a bug in the kit.
+ * One retry, on full Chromium only, for the stuck route setup of issue 72. After a reload, Chromium 158 (Playwright
+ * 1.65) sometimes keeps the DevTools target of the previous document's worker. That target does not answer
+ * `Network.setCacheDisabled`, which Playwright's `page.route` sends to every worker and waits for. The race is in the
+ * browser, so the retry is not limited to CI.
+ *
+ * The kit's message alone does not prove the cause, since the same bound covers the whole route setup. So the retry goes
+ * on only if the browser still lists such a stale worker (`staleWorkers`), and fails the test if not. What it can still
+ * hide: a setup that hangs for another reason while a stale worker happens to be there too.
+ *
+ * It can go once no Playwright version that CI runs, the peer floor included, ships an affected Chromium.
  */
 const STUCK_ROUTE = /setting up the freeze routes and scripts did not finish within/;
 const STUCK_ROUTE_RETRY = { count: 1, condition: STUCK_ROUTE };
+
+/**
+ * The worker URLs the browser lists more than once under the same parent. The fixture starts each worker once per
+ * document, so the extra one outlived its document.
+ */
+async function staleWorkers(browser: Browser): Promise<string[]> {
+  const session = await browser.newBrowserCDPSession();
+  const { targetInfos } = await session.send('Target.getTargets', { filter: [{ type: 'worker' }] });
+  await session.detach();
+  return targetInfos
+    .filter((info, index) => targetInfos.findIndex(({ url, parentId }) => url === info.url && parentId === info.parentId) !== index)
+    .map(info => info.url);
+}
 
 describe.each(BUILDS)('freeze, cdp mode ($build)', ({ browser: build }) => {
   const retry = 'channel' in build ? STUCK_ROUTE_RETRY : 0;
@@ -614,9 +633,13 @@ describe.each(BUILDS)('freeze, cdp mode ($build)', ({ browser: build }) => {
     server = await serveFreezeFixture();
     await startApp();
   });
-  // Before a retry, a new browser: the stale worker target outlives a reload of the app, so the retry would hang again.
+  // Before a retry: check that it is issue 72, then start a new browser. The stale worker target outlives a reload of the
+  // app, so on the same browser the retry would hang again.
   beforeEach(async ({ task }) => {
     if (!task.result?.retryCount) return;
+    if ((await within('listing the worker targets', staleWorkers(browser))).length === 0) {
+      throw new Error('The freeze route setup was stuck without a stale worker target, so it is not issue 72. Not retried.');
+    }
     await browser.close();
     await startApp();
   });
