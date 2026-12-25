@@ -74,6 +74,36 @@ If none matches, the error lists the URLs of every open page, which tells you wh
 `pageMatch`. A RegExp works too (`pageMatch: /localhost:\d+\/#\/main/`); its `g` and `y` flags are
 dropped so it matches every time.
 
+### Attach to an already-running remote Chromium page
+
+The same cdp target can capture an existing Chromium browser that you manage elsewhere. Prepare a
+page you are authorized to capture before running the kit; do not point it at a personal profile.
+For example, [Cloudbrowser's connection guide](https://cloudbrowser.tv/docs/connections) describes
+how to obtain a browser WebSocket URL. Keep that URL out of source control, terminal history, and
+shared logs: it grants browser control. Pass it via your process environment instead:
+
+```js title="showcase.config.mjs"
+import { defineConfig } from '@noctcore/showcase-kit';
+
+const cdpUrl = process.env.CDP_URL;
+if (!cdpUrl) throw new Error('Set CDP_URL before capture');
+
+export default defineConfig({
+  name: 'Fixture',
+  target: { mode: 'cdp', cdpUrl, pageMatch: /^about:blank$/ },
+  ready: '#ready',
+  viewport: { width: 960, height: 640 },
+  deviceScaleFactor: 1,
+  shots: [{ id: 'fixture', title: 'Synthetic fixture' }],
+});
+```
+
+This example assumes a separately prepared `about:blank` page with an element `id="ready"`;
+replace `pageMatch` and `ready` for your own test page. Leave `start` unset. Run `npx showcase capture`
+after supplying the endpoint from your secret store. With a remote browser, local URLs are relative
+to the browser's host, not your workstation. The kit disconnects after capturing; the browser's
+lifecycle is your responsibility. Revoke temporary access and stop the browser when finished.
+
 ## What the kit does to your window
 
 Your app's window decides its own size, so the kit overrides it: it sets the page to `viewport` and
