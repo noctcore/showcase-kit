@@ -12,17 +12,26 @@ import { fixtureConfig, freePort, tempDir } from './helpers.js';
 // A page that never fires `load` because a cross-origin frame never finishes, while it opens a popup: the shape of the
 // Chromium headless shell hang (#45). The hang itself is a race in Chromium, so the frame here never finishes on
 // purpose (its server sends the start of the page and holds the rest), which makes the timeout certain on any build.
+// With `?done` the popup opens only once the frame has loaded: opened while it loads, the real hang can keep even a
+// frame that would finish from ever doing so.
 
 interface HangServer {
-  /** The page: `?popup` opens the popup, `?done` loads a frame that finishes, `?slow` adds an image that never does. */
+  /**
+   * The page: `?popup` opens the popup, `?done` loads a frame that finishes (the popup then waits for it), `?slow`
+   * adds an image that never does.
+   */
   url: string;
+  /** The path of every request so far. */
+  requests: string[];
   close(): Promise<void>;
 }
 
 async function serveHang(): Promise<HangServer> {
   const held = new Set<ServerResponse>();
+  const requests: string[] = [];
   const server: Server = createServer((request, response) => {
     const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1');
+    requests.push(pathname);
     const html = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' };
     if (pathname === '/') {
       // localhost is another site than 127.0.0.1, so the frame and the popup are cross-origin.
@@ -31,8 +40,10 @@ const port = location.port;
 const frame = document.createElement('iframe');
 const query = new URLSearchParams(location.search);
 frame.src = 'http://localhost:' + port + (query.has('done') ? '/done' : '/frame');
+const popup = () => window.open('http://localhost:' + port + '/popup', 'hang-popup');
+if (query.has('popup') && query.has('done')) frame.addEventListener('load', popup);
 document.body.append(frame);
-if (query.has('popup')) window.open('http://localhost:' + port + '/popup', 'hang-popup');
+if (query.has('popup') && !query.has('done')) popup();
 if (query.has('slow')) document.body.append(Object.assign(new Image(), { src: '/slow.png' }));
 </script></body>`);
     } else if (pathname === '/frame') {
@@ -50,6 +61,7 @@ if (query.has('slow')) document.body.append(Object.assign(new Image(), { src: '/
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${String(port)}/`,
+    requests,
     close: () =>
       new Promise<void>(done => {
         for (const response of held) response.destroy();
@@ -109,7 +121,10 @@ describe('a page that never fires load', () => {
   });
 
   it('leaves a plain timeout alone when a popup opened but the cross-site frame finished', async () => {
+    server.requests.length = 0;
     const error = await capture(config(`${server.url}?popup&done&slow`)).catch((caught: unknown) => caught);
+    // Without a popup this would pass for the reason the next test covers.
+    expect(server.requests).toContain('/popup');
     expect(error).not.toBeInstanceOf(ShowcaseError);
     expect((error as Error).name).toBe('TimeoutError');
   });
