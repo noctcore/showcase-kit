@@ -577,7 +577,8 @@ describe.each(BUILDS)('freeze, url mode ($build)', ({ browser, popup }) => {
  *
  * The kit's message alone does not prove the cause, since the same bound covers the whole route setup. So the retry goes
  * on only if the browser still lists such a stale worker (`staleWorkers`), and fails the test if not. What it can still
- * hide: a setup that hangs for another reason while a stale worker happens to be there too.
+ * hide: a setup that hangs for another reason while a stale worker happens to be there too, or a change in the kit that
+ * makes the stale worker more frequent (`retry x1` in the test output shows each time it was used).
  *
  * It can go once no Playwright version that CI runs, the peer floor included, ships an affected Chromium.
  */
