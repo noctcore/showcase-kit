@@ -569,7 +569,17 @@ describe.each(BUILDS)('freeze, url mode ($build)', ({ browser, popup }) => {
   });
 });
 
+/**
+ * One retry, on full Chromium only, and only for the kit's own message about a stuck route setup (issue 72). After a
+ * reload, Chromium 158 (Playwright 1.65) sometimes keeps the DevTools target of the previous document's worker. Nothing
+ * answers on it, and Playwright's `page.route` on a page attached over CDP waits for it for good. Always on, not only in
+ * CI: the race is in the browser. Any other failure is not retried, so the retry cannot hide a bug in the kit.
+ */
+const STUCK_ROUTE = /setting up the freeze routes and scripts did not finish within/;
+const STUCK_ROUTE_RETRY = { count: 1, condition: STUCK_ROUTE };
+
 describe.each(BUILDS)('freeze, cdp mode ($build)', ({ browser: build }) => {
+  const retry = 'channel' in build ? STUCK_ROUTE_RETRY : 0;
   let server: FreezeServer;
   let browser: Browser;
   let cdpUrl: string;
@@ -578,8 +588,8 @@ describe.each(BUILDS)('freeze, cdp mode ($build)', ({ browser: build }) => {
   let other: Page;
   let pageUrl: string;
 
-  beforeAll(async () => {
-    server = await serveFreezeFixture();
+  async function startApp(): Promise<void> {
+    server.hits.clear();
     const port = await freePort();
     cdpUrl = `http://127.0.0.1:${String(port)}`;
     // Stands in for an Electron app the kit attaches to, already running before the capture.
@@ -598,6 +608,17 @@ describe.each(BUILDS)('freeze, cdp mode ($build)', ({ browser: build }) => {
     await vi.waitFor(() => {
       for (const path of WORKER_PATHS) expect(server.hits.get(path), path).toBeGreaterThan(1);
     });
+  }
+
+  beforeAll(async () => {
+    server = await serveFreezeFixture();
+    await startApp();
+  });
+  // Before a retry, a new browser: the stale worker target outlives a reload of the app, so the retry would hang again.
+  beforeEach(async ({ task }) => {
+    if (!task.result?.retryCount) return;
+    await browser.close();
+    await startApp();
   });
   afterAll(async () => {
     await browser.close();
@@ -632,7 +653,7 @@ describe.each(BUILDS)('freeze, cdp mode ($build)', ({ browser: build }) => {
     await expectLocalNetwork(app, server);
   }
 
-  it('freezes the running page after a reload, gives identical PNGs, and blocks the other host', async () => {
+  it('freezes the running page after a reload, gives identical PNGs, and blocks the other host', { retry }, async () => {
     const seen: Record<string, string>[] = [];
     const frozen = fixtureConfig(tempDir(), {
       target: { mode: 'cdp', cdpUrl, pageMatch: '127.0.0.1' },
@@ -682,7 +703,7 @@ describe.each(BUILDS)('freeze, cdp mode ($build)', ({ browser: build }) => {
     });
   });
 
-  it('lets go of the app when setup throws', async () => {
+  it('lets go of the app when setup throws', { retry }, async () => {
     // Where the test was if it times out (issue 66): before `setup` the kit holds, reloads and waits for the app;
     // after it, a teardown step that runs long names itself in a warning, and the release checks are bounded.
     let phase = 'attaching, holding and reloading (before setup)';
@@ -698,7 +719,10 @@ describe.each(BUILDS)('freeze, cdp mode ($build)', ({ browser: build }) => {
         throw new Error('setup failed on purpose');
       },
     });
-    await expect(capture(failing)).rejects.toThrow(/setup failed on purpose/);
+    const error: unknown = await capture(failing).then(() => undefined, (reason: unknown) => reason);
+    // Thrown as it is: a failed `toThrow` shortens the message it got, and the retry condition would not match it.
+    if (error instanceof Error && STUCK_ROUTE.test(error.message)) throw error;
+    expect(error).toMatchObject({ message: expect.stringMatching(/setup failed on purpose/) });
     phase = 'checking that the app was let go';
     await expectReleased();
   });
