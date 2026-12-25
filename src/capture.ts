@@ -305,10 +305,11 @@ async function captureCdp(
         // below for the clock, the seed, the storage and the WebSocket blocking to reach the app's first script.
         await freezeEmulation(cdp, freeze);
         // Bounded: Playwright's `page.route` takes no timeout. On full Chromium a reload can leave behind the DevTools
-        // target of the old page's worker, which answers nothing, and `page.route` on a page attached over CDP waits
-        // for it for good (issue 72). Only a restart of the app clears it. When the bound gives up, `undoScope` never
-        // gets the setup's undo: whatever of it still lands later (a route, the init scripts, a fixed clock) is cleaned
-        // up only by the disconnect below, and the clock and init scripts stay in the app until it reloads.
+        // target of the old page's worker. It does not answer `Network.setCacheDisabled`, the command `page.route` on a
+        // page attached over CDP waits for, so the call never ends (issue 72). A reload of the app does not clear that
+        // target, a restart does. When the bound gives up, `undoScope` never gets the setup's undo: whatever of it still
+        // lands later (a route, the init scripts, a fixed clock) is cleaned up only by the disconnect below, and the
+        // clock and init scripts stay in the app until it reloads.
         undoScope = await bounded('setting up the freeze routes and scripts', freezeScope(page, freeze, hostOf(page.url())), config.timeouts.readyMs);
       }
       for (const [index, lang] of langs.entries()) {
