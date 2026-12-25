@@ -119,6 +119,8 @@ describe('openTtySession', () => {
     await tty.waitForText('selected postgres-main');
     await tty.press(['{Tab}']);
     await tty.waitForText(/fixture-tui · details/);
+    // Drawn after the header, so it can arrive in a later read.
+    await tty.waitForText('name: postgres-main');
     expect(tty.screenText()).toContain('name: postgres-main');
     const screen = tty.screen();
     expect(screen.cols).toBe(80);
@@ -148,6 +150,8 @@ describe('openTtySession', () => {
     // Esc then a key, three times over: written back to back they would arrive as one read.
     await tty.press('{Esc}j{Esc}j{Esc}j');
     await tty.waitForText('selected redis-cache');
+    // Drawn after the list, so it can arrive in a later read.
+    await tty.waitForText('last key: j');
     expect(tty.screenText()).toContain('last key: j');
   });
 
@@ -156,6 +160,8 @@ describe('openTtySession', () => {
     await tty.waitForText('fixture-tui');
     await tty.press('{Down}');
     await tty.waitForText('selected billing-worker');
+    // Drawn after the list, so it can arrive in a later read.
+    await tty.waitForText('last key: ^[OB');
     expect(tty.screenText()).toContain('last key: ^[OB');
   });
 
@@ -168,7 +174,8 @@ describe('openTtySession', () => {
 
   it('gives a key that is equal for equal screens and changes with the content', async () => {
     const tty = await open();
-    await tty.waitForText('fixture-tui');
+    // The footer is drawn last: the whole frame is in once it shows, even if it arrived in pieces.
+    await tty.waitForText('q quit');
     const first = tty.screen();
     expect(tty.screen().key).toBe(first.key);
     await tty.press('j');
