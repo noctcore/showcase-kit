@@ -4,9 +4,10 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import sharp from 'sharp';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { capture } from '../src/capture.js';
 import { ShowcaseError } from '../src/errors.js';
+import { log } from '../src/log.js';
 import { FIXTURES, fixtureConfig, freePort, isAlive, serveFixture, tempDir, type FixtureServer } from './helpers.js';
 
 async function dims(path: string): Promise<[number | undefined, number | undefined, string | undefined]> {
@@ -80,6 +81,52 @@ background:repeating-linear-gradient(#e11d48 0 40px, #2563eb 40px 80px, #16a34a 
     const [loaded, early] = [await shot('load'), await shot('domcontentloaded')];
     expect(early).toHaveLength(2);
     for (const [index, data] of early.entries()) expect(data.equals(loaded[index] ?? Buffer.alloc(0))).toBe(true);
+  });
+
+  it('warns with the shot id when web fonts do not settle on a page that fired load', async () => {
+    // The font is asked for only once load has fired, and its server never answers. The ready selector appears after
+    // the request has started, so the shot is taken with the font still pending.
+    const slow = createServer((request, response) => {
+      if (request.url === '/slow.woff2') return;
+      response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><p>text</p><script>
+addEventListener('load', () => {
+  const font = new FontFace('Slow', 'url(/slow.woff2)');
+  document.fonts.add(font);
+  font.load();
+  document.body.dataset.fontRequested = '';
+});
+</script>`);
+    });
+    await new Promise<void>(done => slow.listen(0, '127.0.0.1', done));
+    const warn = vi.spyOn(log, 'warn');
+    let state: [DocumentReadyState, FontFaceSetLoadStatus] | undefined;
+    try {
+      const config = fixtureConfig(tempDir(), {
+        target: { mode: 'url', url: `http://127.0.0.1:${String((slow.address() as AddressInfo).port)}/`, waitUntil: 'domcontentloaded' },
+        ready: 'body[data-font-requested]',
+        timeouts: { networkIdleMs: 0 },
+        shots: [
+          {
+            id: 'slow-font',
+            nav: async (page: Page) => {
+              state = await page.evaluate((): [DocumentReadyState, FontFaceSetLoadStatus] => [document.readyState, document.fonts.status]);
+            },
+          },
+        ],
+      });
+      const { files } = await capture(config);
+      expect(files).toHaveLength(1);
+      expect(state).toEqual(['complete', 'loading']);
+      const messages = warn.mock.calls.map(([message]) => message).filter(message => message.includes('web fonts'));
+      expect(messages).toEqual([
+        "  slow-font: web fonts did not settle within 3000ms (the wait is limited because target.waitUntil is not 'load'), so the shot may use fallback fonts",
+      ]);
+      expect(messages[0]).not.toContain('has not fired load');
+    } finally {
+      warn.mockRestore();
+      slow.closeAllConnections();
+      await new Promise<void>(done => slow.close(() => done()));
+    }
   });
 
   it('captures every shot at viewport x DPR, in every language', async () => {

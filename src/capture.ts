@@ -537,7 +537,7 @@ async function settle(config: ResolvedWebConfig, page: Page, shot: ResolvedWebSh
     return timedOut;
   }, fontsMs);
   if (fontsTimedOut) {
-    log.warn(`  ${shot.id}: web fonts did not finish loading within ${String(FONTS_READY_MS)}ms (the page has not fired load), so the shot may use fallback fonts`);
+    log.warn(`  ${shot.id}: web fonts did not settle within ${String(FONTS_READY_MS)}ms (the wait is limited because target.waitUntil is not 'load'), so the shot may use fallback fonts`);
   }
   if (shot.delayMs > 0) await page.waitForTimeout(shot.delayMs);
   return style;
