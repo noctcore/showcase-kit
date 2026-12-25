@@ -216,8 +216,8 @@ export interface UrlTarget {
    * for the response to arrive. Pick an earlier event than `load` for a page whose `load` is late or never fires (a
    * long-polling widget, a held third-party frame, a Chromium headless shell hang). The `ready` selector and a shot's
    * `waitFor` still run after it, so with `'commit'` set `ready` to something the page renders. After `setup` the kit
-   * waits for `load`; with either of the other two it waits for `'domcontentloaded'` instead, and for web fonts at most
-   * 3 s before each shot.
+   * waits for `load` (`'domcontentloaded'` with either of the other two). Before every shot it waits for the page's web
+   * fonts: at most 3 s, unless this is `'load'`.
    * @default `'load'`
    */
   waitUntil?: 'load' | 'domcontentloaded' | 'commit';
@@ -243,8 +243,8 @@ export interface CdpTarget {
    * `'domcontentloaded'` for the document to be parsed and `'commit'` only for the response to arrive. Pick an earlier
    * event than `load` for a page whose `load` is late or never fires (a long-polling widget, a held third-party frame).
    * The `ready` selector and a shot's `waitFor` still run after it, so with `'commit'` set `ready` to something the page
-   * renders. After `setup` the kit waits for `load`; with either of the other two it waits for `'domcontentloaded'`
-   * instead, and for web fonts at most 3 s before each shot.
+   * renders. After `setup` the kit waits for `load` (`'domcontentloaded'` with either of the other two). Before every
+   * shot it waits for the page's web fonts: at most 3 s, unless this is `'load'`.
    * @default `'load'`
    */
   waitUntil?: 'load' | 'domcontentloaded' | 'commit';
