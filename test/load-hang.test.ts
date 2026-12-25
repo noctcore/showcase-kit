@@ -122,7 +122,8 @@ describe('a page that never fires load', () => {
 
   it('leaves a plain timeout alone when a popup opened but the cross-site frame finished', async () => {
     server.requests.length = 0;
-    const error = await capture(config(`${server.url}?popup&done&slow`)).catch((caught: unknown) => caught);
+    // Longer than the others: the page, the frame and then the popup have to load one after another before the timeout.
+    const error = await capture(config(`${server.url}?popup&done&slow`, { timeouts: { readyMs: 5_000 } })).catch((caught: unknown) => caught);
     // Without a popup this would pass for the reason the next test covers.
     expect(server.requests).toContain('/popup');
     expect(error).not.toBeInstanceOf(ShowcaseError);
