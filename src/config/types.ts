@@ -211,12 +211,12 @@ export interface UrlTarget {
    */
   reuseExisting?: boolean;
   /**
-   * What a page load waits for before the kit goes on: the first load in url mode, the reload `freeze` needs in cdp mode,
-   * `freeze.reloadPerShot` and each shot's `nav` `goto`. `'load'` waits for the `load` event, `'domcontentloaded'` for the
-   * document to be parsed and `'commit'` only for the response to arrive. Pick an earlier event than `load` for a page whose
-   * `load` is late or never fires (a long-polling widget, a held third-party frame, a Chromium headless shell hang). The
-   * `ready` selector and a shot's `waitFor` still run after it, so with `'commit'` set `ready` to something the page
-   * renders. After `setup` the kit waits for `load` (`'domcontentloaded'` with either of the other two).
+   * What a page load waits for before the kit goes on: the first load, `freeze.reloadPerShot` and each shot's `nav`
+   * `goto`. `'load'` waits for the `load` event, `'domcontentloaded'` for the document to be parsed and `'commit'` only
+   * for the response to arrive. Pick an earlier event than `load` for a page whose `load` is late or never fires (a
+   * long-polling widget, a held third-party frame, a Chromium headless shell hang). The `ready` selector and a shot's
+   * `waitFor` still run after it, so with `'commit'` set `ready` to something the page renders. After `setup` the kit
+   * waits for `load` (`'domcontentloaded'` with either of the other two).
    * @default `'load'`
    */
   waitUntil?: 'load' | 'domcontentloaded' | 'commit';
@@ -237,12 +237,13 @@ export interface CdpTarget {
    */
   pageMatch?: string | RegExp;
   /**
-   * What a page load waits for before the kit goes on: the first load in url mode, the reload `freeze` needs in cdp mode,
-   * `freeze.reloadPerShot` and each shot's `nav` `goto`. `'load'` waits for the `load` event, `'domcontentloaded'` for the
-   * document to be parsed and `'commit'` only for the response to arrive. Pick an earlier event than `load` for a page whose
-   * `load` is late or never fires (a long-polling widget, a held third-party frame, a Chromium headless shell hang). The
-   * `ready` selector and a shot's `waitFor` still run after it, so with `'commit'` set `ready` to something the page
-   * renders. After `setup` the kit waits for `load` (`'domcontentloaded'` with either of the other two).
+   * What the kit waits for when it loads the attached page. Attaching loads nothing: this applies to the reload `freeze`
+   * needs, to `freeze.reloadPerShot` and to each shot's `nav` `goto`. `'load'` waits for the `load` event,
+   * `'domcontentloaded'` for the document to be parsed and `'commit'` only for the response to arrive. Pick an earlier
+   * event than `load` for a page whose `load` is late or never fires (a long-polling widget, a held third-party frame).
+   * The `ready` selector and a shot's `waitFor` still run after it, so with `'commit'` set `ready` to something the page
+   * renders. After `setup` the kit waits for `load` (`'domcontentloaded'` with either of the other two). With either of
+   * the other two it also waits at most 3 s for web fonts before a shot.
    * @default `'load'`
    */
   waitUntil?: 'load' | 'domcontentloaded' | 'commit';
