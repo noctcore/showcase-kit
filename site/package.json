@@ -13,13 +13,13 @@
     "gallery": "bun scripts/gallery.ts"
   },
   "dependencies": {
-    "@astrojs/markdown-satteri": "0.4.6",
-    "@astrojs/starlight": "^0.42.8",
+    "@astrojs/markdown-satteri": "0.5.0",
+    "@astrojs/starlight": "^0.43.3",
     "@fontsource-variable/jetbrains-mono": "5.3.0",
     "@fontsource-variable/manrope": "5.3.0",
     "@fontsource/dm-mono": "5.3.0",
-    "astro": "^7.4.4",
-    "satteri": "0.11.6"
+    "astro": "^7.5.2",
+    "satteri": "0.11.7"
   },
   "devDependencies": {
     "@types/bun": "^1.4.4",
