@@ -73,7 +73,7 @@
   "devDependencies": {
     "@changesets/changelog-github": "^1.0.1",
     "@changesets/cli": "^3.0.3",
-    "@lydell/node-pty": "1.2.0-beta.18",
+    "@lydell/node-pty": "1.2.0-beta.19",
     "@types/node": "^22.20.5",
     "playwright": "1.65.0",
     "tsup": "^9.0.0",
